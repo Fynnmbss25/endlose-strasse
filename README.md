@@ -1,0 +1,27 @@
+# Endlose Straße
+
+Ein Roadtrip-Survival-Spiel, gebaut mit Godot 4: Fahr so weit du kannst durch eine endlose Wüste. Achte auf Sprit, Essen, Wasser und Schlaf, plündere Gebäude, kauf ein, rüste dein Auto auf oder tausch es beim Händler.
+
+## Spielen
+
+Die fertige Windows-Version gibt es unter **Releases** als ZIP: entpacken und `EndloseStrasseGodot.exe` starten.
+
+Die Android-Version liegt im Ordner [android](android) als APK.
+
+## Funktionen
+
+- Endlose, zufällig erzeugte Straße mit 5 Landschaftszonen und Tag-Nacht-Wechsel
+- Überleben: Gesundheit, Essen, Wasser, Energie
+- Viele Orte: Tankstellen, Diner, Motels, Läden, Autohändler und mehr
+- Mehrere fahrbare Fahrzeuge mit Upgrades
+- Radio mit 20 Liedern
+- Schwierigkeit steigt mit der Strecke, dazu ein Hardcore-Modus
+- Grafik- und Audio-Einstellungen
+
+## Selbst bauen
+
+Projektordner in Godot 4 öffnen und über „Projekt > Exportieren“ die Vorlage „Windows Desktop“ verwenden.
+
+## Mitwirkende Inhalte
+
+Siehe [CREDITS.txt](CREDITS.txt): Modelle und Texturen von Poly Haven, Kenney und Mint (CC0), Musik von Kevin MacLeod (CC BY 4.0).

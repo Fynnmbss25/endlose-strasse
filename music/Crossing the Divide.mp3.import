@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://dj5teecrijd80"
+path="res://.godot/imported/Crossing the Divide.mp3-2da783b388ff8a41dcd6e895188aa030.mp3str"
+
+[deps]
+
+source_file="res://music/Crossing the Divide.mp3"
+dest_files=["res://.godot/imported/Crossing the Divide.mp3-2da783b388ff8a41dcd6e895188aa030.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

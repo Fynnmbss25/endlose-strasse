@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://d1gdimv0gii21"
+path="res://.godot/imported/Night in Venice.mp3-464e823b5b0c7f20ba58ba12cae309c4.mp3str"
+
+[deps]
+
+source_file="res://music/Night in Venice.mp3"
+dest_files=["res://.godot/imported/Night in Venice.mp3-464e823b5b0c7f20ba58ba12cae309c4.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

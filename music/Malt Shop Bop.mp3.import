@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://cm5hxfbk2ko8g"
+path="res://.godot/imported/Malt Shop Bop.mp3-b74c8a36308e015d2c777fd9b63d1977.mp3str"
+
+[deps]
+
+source_file="res://music/Malt Shop Bop.mp3"
+dest_files=["res://.godot/imported/Malt Shop Bop.mp3-b74c8a36308e015d2c777fd9b63d1977.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

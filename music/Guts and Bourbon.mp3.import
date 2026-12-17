@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://b7iptdr4gxhyi"
+path="res://.godot/imported/Guts and Bourbon.mp3-e83c0cdf524f98b51176de9c7f1d7284.mp3str"
+
+[deps]
+
+source_file="res://music/Guts and Bourbon.mp3"
+dest_files=["res://.godot/imported/Guts and Bourbon.mp3-e83c0cdf524f98b51176de9c7f1d7284.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

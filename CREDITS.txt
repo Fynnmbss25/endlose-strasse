@@ -1,0 +1,12 @@
+Texturen und Modelle in diesem Ordner: Poly Haven (polyhaven.com), Lizenz CC0.
+Ausnahmen: models/car_coupe.glb und models/wreck_*.glb von Mint (mint.gg), Lizenz CC0.
+
+Musik im Autoradio (Ordner music):
+Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0 License
+http://creativecommons.org/licenses/by/4.0/
+
+Titel: Hillbilly Swing, Guts and Bourbon, Cattails, Crossing the Divide, Twisted,
+Slow Burn, Malt Shop Bop, Motivator, Deuces, Night in Venice, Local Forecast - Slower,
+Sidewalk Shade - slower, Newer Wave, Nowhere Land, Neon Laser Horizon, Voxel Revolution,
+Fireflies and Stardust, Anamalie, Neo Western, Evening

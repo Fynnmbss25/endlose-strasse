@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://3lti7tbonewd"
+path="res://.godot/imported/Newer Wave.mp3-3f6c029bb3bee1da7255b5f822f1fd8f.mp3str"
+
+[deps]
+
+source_file="res://music/Newer Wave.mp3"
+dest_files=["res://.godot/imported/Newer Wave.mp3-3f6c029bb3bee1da7255b5f822f1fd8f.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
