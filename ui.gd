@@ -1181,6 +1181,10 @@ func update_hud(delta: float) -> void:
 		flags.append(["Gelände", false])
 	if g.audio.muted:
 		flags.append(["Ton aus", false])
+	if car.overheat > 0.0:
+		flags.append(["⚠ Motor überhitzt  ·  %d s" % ceili(car.overheat), true])
+	if car.leak:
+		flags.append(["⚠ Spritleck", true])
 	var key2 := str(flags)
 	if key2 != _chips_key:
 		_chips_key = key2

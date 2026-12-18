@@ -51,6 +51,7 @@ var money := START_MONEY
 const DANGER_KM := Shape.DANGER_KM # ab hier ist die höchste Gefahrenstufe erreicht
 var hardcore := false
 var danger_stage := 1
+var breakdown_timer := 300.0 # Sekunden Fahrt bis zur nächsten möglichen Panne (nur Hardcore)
 var shake := 0.0
 var flash_on := false
 var sleeping := -1.0 # verbleibende Schlafstunden, -1 = wach
@@ -263,6 +264,7 @@ func price_mul() -> float:
 func apply_mode(hc: bool) -> void:
 	hardcore = hc
 	danger_stage = 1
+	breakdown_timer = _next_breakdown_time()
 	if Shape.hardcore != hc:
 		# im Hardcore stehen weniger Gebäude: Welt neu aufbauen
 		Shape.set_hardcore(hc)
@@ -741,13 +743,15 @@ func pour_jerry(it: Dictionary) -> void:
 
 
 func repair_engine(it: Dictionary) -> void:
-	if car.engine >= 99:
+	if car.engine >= 99 and not car.leak:
 		ui.show_hint("Der Motor ist in gutem Zustand", 2)
 		return
+	var was_leak := car.leak
+	car.leak = false
 	car.engine = minf(100.0, car.engine + 45.0)
 	backpack.remove(it)
 	audio.play("tool")
-	ui.show_hint("Motor repariert: %d %%" % roundi(car.engine), 3)
+	ui.show_hint("Motor repariert: %d %%%s" % [roundi(car.engine), ", Spritleck abgedichtet" if was_leak else ""], 3)
 
 
 func change_tire(it: Dictionary, wheel: int) -> void:
@@ -920,7 +924,9 @@ func enter_car() -> void:
 	car.engine_on = true
 	if car.vid != "start":
 		ui.show_hint("Du fährst jetzt: %s. %s." % [car.display_name(), car.spec.desc], 3)
-	if car.engine <= 0:
+	if car.overheat > 0.0:
+		ui.show_hint("Der Motor ist noch überhitzt (%d s). Wasser an der Motorhaube hilft sofort." % ceili(car.overheat), 4)
+	elif car.engine <= 0:
 		ui.show_hint("Der Motor ist kaputt. Werkzeugkasten an der Motorhaube benutzen.", 4)
 	elif car.fuel <= 0:
 		ui.show_hint("Der Tank ist leer!", 3)
@@ -1009,7 +1015,9 @@ func target_label(t: Dictionary) -> String:
 		"fuelcap":
 			return "Tankdeckel: Kanister einfüllen (%.1f/%d L)" % [car.fuel, car.tank]
 		"hood":
-			return "Motorhaube: Motor %d %%%s" % [roundi(car.engine), " – reparieren" if backpack.has("repair") else ""]
+			if car.overheat > 0.0:
+				return "Motorhaube: überhitzt (%d s) – Wasser nachfüllen" % ceili(car.overheat)
+			return "Motorhaube: Motor %d %%%s%s" % [roundi(car.engine), " · Spritleck" if car.leak else "", " – reparieren" if backpack.has("repair") else ""]
 		"wheel":
 			return "Reifen %d %%%s" % [roundi(car.tires[t.wheel]), " – wechseln" if backpack.has("tire") else ""]
 	return t.get("label", "")
@@ -1085,7 +1093,17 @@ func interact(t) -> void:
 				ui.show_hint("Tank: %.1f L. Kein gefüllter Kanister im Rucksack." % car.fuel, 3)
 		"hood":
 			var kit = backpack.find("repair")
-			if kit:
+			if car.overheat > 0.0:
+				var water = null
+				for it in backpack.items:
+					if it.type == "water" and it.get("fill", 0.0) >= 0.3:
+						water = it
+						break
+				if water:
+					cool_engine(water)
+				else:
+					ui.show_hint("Der Motor ist überhitzt (noch %d s). Mit einer Wasserflasche geht's sofort." % ceili(car.overheat), 3)
+			elif kit:
 				repair_engine(kit)
 			else:
 				ui.show_hint("Motor %d %%. Zum Reparieren brauchst du einen Werkzeugkasten." % roundi(car.engine), 3)
@@ -1401,7 +1419,7 @@ func _process(delta: float) -> void:
 			var lk: Vector2 = _input_now.look
 			cam_yaw -= lk.x
 			cam_pitch = clampf(cam_pitch - lk.y, -1.3, 1.1)
-		_update_difficulty()
+		_update_difficulty(delta)
 		if sleeping < 0.0:
 			var h := delta * HOURS_PER_SECOND
 			_advance_time(h)
@@ -1471,16 +1489,86 @@ func _process(delta: float) -> void:
 	_test_tick(delta)
 
 
-func _update_difficulty() -> void:
+func _update_difficulty(delta: float) -> void:
 	survival.drain_mul = hard_mul(0.5, 1.35)
 	survival.hardcore = hardcore
 	Car.fuel_mul = hard_mul(0.35, 1.2)
 	Car.wear_mul = hard_mul(0.8, 1.5)
+	_update_breakdowns(delta)
 	var s := stage()
 	if s > danger_stage:
 		danger_stage = s
 		audio.play("error")
 		ui.show_hint("Die Straße wird härter: Gefahrenstufe %d von 10. Hunger, Durst und Spritverbrauch steigen, alles wird teurer." % s, 6)
+
+
+# ---------------------------------------------------------------------------
+# Pannen (nur im Hardcore-Modus): je höher die Gefahrenstufe, desto öfter
+# ---------------------------------------------------------------------------
+func _next_breakdown_time() -> float:
+	return lerpf(360.0, 120.0, danger()) * randf_range(0.6, 1.4)
+
+
+func _update_breakdowns(delta: float) -> void:
+	# Überhitzung kühlt mit der Zeit ab, bei jedem Fahrzeug
+	for vid in vehicles:
+		var v: Car = vehicles[vid]
+		if v.overheat > 0.0:
+			v.overheat = maxf(0.0, v.overheat - delta)
+			if v.overheat <= 0.0 and v == car:
+				ui.show_hint("Der Motor ist abgekühlt. Weiter geht's.", 3)
+	if not hardcore or mode != "car" or sleeping >= 0.0 or absf(car.speed) < 8.0:
+		return
+	breakdown_timer -= delta
+	if breakdown_timer > 0.0:
+		return
+	breakdown_timer = _next_breakdown_time()
+	trigger_breakdown("")
+
+
+# kind: "" = zufällig, sonst tire | heat | leak
+func trigger_breakdown(kind: String) -> void:
+	if kind == "":
+		var opts := []
+		for i in 4:
+			if car.tires[i] > 0.0:
+				opts.append_array(["tire", "tire"])
+				break
+		opts.append_array(["heat", "heat"])
+		if not car.leak:
+			opts.append("leak")
+		kind = opts[randi() % opts.size()]
+	match kind:
+		"tire":
+			var good := []
+			for i in 4:
+				if car.tires[i] > 0.0:
+					good.append(i)
+			if good.is_empty():
+				return
+			car.tires[good[randi() % good.size()]] = 0.0
+			audio.play("thud_m")
+			shake = maxf(shake, 0.6)
+			ui.show_hint("Reifenplatzer! Anhalten und mit einem Ersatzreifen am Rad wechseln.", 6)
+		"heat":
+			car.overheat = 60.0
+			car.engine = maxf(1.0, car.engine - 12.0)
+			audio.play("error")
+			ui.show_hint("Der Motor ist überhitzt und ausgegangen! Warte eine Minute oder kipp Wasser nach (Motorhaube).", 7)
+		"leak":
+			car.leak = true
+			audio.play("error")
+			ui.show_hint("Spritleck! Der Tank verliert Benzin. Mit einem Werkzeugkasten an der Motorhaube abdichten.", 7)
+
+
+func cool_engine(water: Dictionary) -> void:
+	if car.overheat <= 0.0:
+		ui.show_hint("Der Motor ist nicht überhitzt", 2)
+		return
+	water.fill = roundf(maxf(0.0, water.get("fill", 0.0) - 0.5) * 100.0) / 100.0
+	car.overheat = 0.0
+	audio.play("pour")
+	ui.show_hint("Wasser nachgefüllt, der Motor ist abgekühlt", 3)
 
 
 func _update_sleep(_delta: float) -> void:
@@ -1520,6 +1608,8 @@ func _warnings(delta: float) -> void:
 		ui.show_hint("Du bist sehr müde. Halte an und schlaf im Auto (Z).", 5)
 	elif not on_foot and car.fuel < 3 and car.fuel > 0:
 		ui.show_hint("Der Tank ist fast leer!", 4)
+	elif not on_foot and car.leak:
+		ui.show_hint("Spritleck! Werkzeugkasten an der Motorhaube benutzen.", 4)
 	elif not on_foot and car.engine < 25:
 		ui.show_hint("Der Motor raucht. Repariere ihn mit einem Werkzeugkasten.", 4)
 	elif not on_foot and sky.night > 0.5 and not car.lights:
@@ -1615,6 +1705,22 @@ func _test_tick(delta: float) -> void:
 	if not test.has("shot") or loading or test_done:
 		return
 	test_time += delta
+	# panne=tire|heat|leak: Panne nach 2 s auslösen, nach 4 s Zustand ausgeben, bei fix=1 danach beheben
+	if test.has("panne") and test_time > 2.0 and not test.has("_p1"):
+		test["_p1"] = true
+		var f0 := car.fuel
+		trigger_breakdown(str(test.panne))
+		test["_pf"] = f0
+		print("TEST panne %s: reifen=%s hitze=%.0f leck=%s laeuft=%s" % [test.panne, str(car.tires), car.overheat, car.leak, car.running])
+	if test.has("panne") and test_time > 4.5 and not test.has("_p2"):
+		test["_p2"] = true
+		print("TEST panne nach 2.5 s: kmh=%d sprit %.2f -> %.2f laeuft=%s" % [roundi(car.speed * 3.6), float(test._pf), car.fuel, car.running])
+		if test.has("fix"):
+			if car.leak:
+				repair_engine({"type": "repair"})
+			if car.overheat > 0.0:
+				cool_engine({"type": "water", "fill": 1.0})
+			print("TEST behoben: hitze=%.0f leck=%s laeuft=%s" % [car.overheat, car.leak, car.running])
 	if test.has("func"):
 		_func_test()
 	if test.has("site") and not test_placed:

@@ -50,6 +50,9 @@ var fuel := 10.0
 # Schwierigkeit (von main gesetzt): Spritverbrauch und Reifenverschleiß
 static var fuel_mul := 1.0
 static var wear_mul := 1.0
+# Pannen (nur Hardcore): Spritleck bis zur Reparatur, Überhitzung für einige Sekunden
+var leak := false
+var overheat := 0.0
 var engine := 100.0
 var tires := [100.0, 100.0, 100.0, 100.0] # vorne links, vorne rechts, hinten links, hinten rechts
 var engine_on := false
@@ -538,7 +541,7 @@ static func _repaint(n: Node) -> void:
 
 var running: bool:
 	get:
-		return engine_on and fuel > 0.0 and engine > 0.0
+		return engine_on and fuel > 0.0 and engine > 0.0 and overheat <= 0.0
 
 
 func forward() -> Vector3:
@@ -591,6 +594,8 @@ func drive(input: Dictionary, delta: float) -> void:
 	if run:
 		var eco: float = (1.0 - 0.15 * lvl("eco")) * float(spec.eco)
 		fuel = maxf(0.0, fuel - (0.0009 + thr * 0.024 * (0.4 + absf(speed) / 38.0)) * eco * fuel_mul * delta)
+		if leak:
+			fuel = maxf(0.0, fuel - 0.025 * delta) # tropft beim Fahren raus
 	var v_road: float = spec.v_road + 3.0 * lvl("motor")
 	var v_off: float = spec.v_off + (7.0 if lvl("offroad") > 0 else 0.0) + 1.5 * lvl("motor")
 	var vmax := (v_road if on_road else v_off) * (1.0 - flats * 0.22) * (0.6 + 0.4 * power)
@@ -725,7 +730,7 @@ func eye() -> Vector3:
 func to_dict() -> Dictionary:
 	var p := global_position
 	return {"id": vid, "type": type, "x": p.x, "y": p.y, "z": p.z, "yaw": atan2(global_basis.z.x, global_basis.z.z),
-		"fuel": fuel, "engine": engine, "tires": tires, "lights": lights, "upgrades": upgrades, "trunk": trunk.items}
+		"fuel": fuel, "engine": engine, "tires": tires, "lights": lights, "upgrades": upgrades, "trunk": trunk.items, "leak": leak}
 
 
 # Werte aus dem Spielstand (Position setzt der Aufrufer)
@@ -736,6 +741,7 @@ func from_dict(d: Dictionary) -> void:
 	var t: Array = d.get("tires", [100.0, 100.0, 100.0, 100.0])
 	tires = [float(t[0]), float(t[1]), float(t[2]), float(t[3])]
 	lights = bool(d.get("lights", false))
+	leak = bool(d.get("leak", false))
 	upgrades = {}
 	var ups: Dictionary = d.get("upgrades", {})
 	for k in ups:
