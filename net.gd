@@ -4,7 +4,7 @@ extends Node
 # mit seinem PC (ENet, UDP). Der Gastgeber entscheidet bei allem, was es nur einmal gibt
 # (Beute, Fahrersitz, Kofferraum). Fahrzeuge berechnet immer der PC des Fahrers.
 
-const VERSION := 1 # bei Änderungen am Netzwerk-Ablauf erhöhen
+const VERSION := 2 # bei Änderungen am Netzwerk-Ablauf erhöhen
 const PORT := 27515
 const FIND_PORT := 27516
 const MAX_PLAYERS := 4
@@ -54,7 +54,14 @@ var _stun_ip := "" # Vermittlungsserver, der die eigene öffentliche Adresse nen
 var _stun_t := 0.0
 var _punch := [] # Gastgeber: [Adresse, Anschluss, Restzeit] der Gäste, denen er entgegenkommt
 var _punch_t := 0.0
-var _public := {} # eigene öffentliche Adresse {ip, port}
+var _public := {} # eigene öffentliche Adresse {ip, port, sym}
+var relay_failed := false # Gast: automatischer Austausch klappt nicht, Antwort-Code nötig
+var _ws: WebSocketPeer # Gastgeber: wartet hier auf Anklopfen
+var _ws_retry := 0.0
+var _ws_ready := false
+var _http: HTTPRequest
+var _knock_t := 0.0
+var _dial_time := 0.0
 var _upnp: UPNP
 var _thread: Thread
 
@@ -63,7 +70,7 @@ func _ready() -> void:
 	multiplayer.peer_connected.connect(_on_peer)
 	multiplayer.peer_disconnected.connect(_on_peer_gone)
 	multiplayer.connected_to_server.connect(_on_connected)
-	multiplayer.connection_failed.connect(func(): if answer == "": _abort("Keine Verbindung. Stimmt der Code, und läuft die Fahrt noch?"), CONNECT_DEFERRED)
+	multiplayer.connection_failed.connect(func(): if answer == "": _abort(_fail_text()), CONNECT_DEFERRED)
 	multiplayer.server_disconnected.connect(func(): leave_to_menu("Die Verbindung zum Gastgeber ist beendet."), CONNECT_DEFERRED)
 	var cfg := ConfigFile.new()
 	cfg.load(Synth.SETTINGS_PATH)
@@ -195,31 +202,159 @@ static func read_stun(b: PackedByteArray) -> Dictionary:
 func _ask_public(local: int) -> Dictionary:
 	if not g.test.is_empty() and not g.test.has("stun"):
 		return {}
+	var u := PacketPeerUDP.new()
+	if u.bind(local, "0.0.0.0") != OK:
+		return {}
+	var res := {}
 	for srv in STUN:
 		var ip := IP.resolve_hostname(srv[0], IP.TYPE_IPV4)
 		if ip == "":
 			continue
-		var u := PacketPeerUDP.new()
-		if u.bind(local, "0.0.0.0") != OK:
-			return {}
-		u.set_dest_address(ip, srv[1])
-		var end := Time.get_ticks_msec() + 700
-		var next := 0
-		while Time.get_ticks_msec() < end:
-			if Time.get_ticks_msec() > next:
-				next = Time.get_ticks_msec() + 250
-				u.put_packet(_stun_request())
-			if u.get_available_packet_count() > 0:
-				var got := read_stun(u.get_packet())
-				if not got.is_empty():
-					u.close()
-					_stun_ip = ip
-					_stun_t = 15.0
-					got["srv"] = srv[1]
-					return got
-			OS.delay_msec(5)
-		u.close()
+		var got := _stun_once(u, ip, srv[1])
+		if got.is_empty():
+			continue
+		if res.is_empty():
+			res = got
+			res["srv"] = srv[1]
+			res["sym"] = false
+			_stun_ip = ip
+			_stun_t = 15.0
+		else:
+			# vergibt der Router je Ziel einen anderen Anschluss, ist die Adresse nicht vorhersagbar
+			res.sym = got.port != res.port or got.ip != res.ip
+	u.close()
+	return res
+
+
+func _stun_once(u: PacketPeerUDP, ip: String, prt: int) -> Dictionary:
+	u.set_dest_address(ip, prt)
+	var end := Time.get_ticks_msec() + 700
+	var next := 0
+	while Time.get_ticks_msec() < end:
+		if Time.get_ticks_msec() > next:
+			next = Time.get_ticks_msec() + 250
+			u.put_packet(_stun_request())
+		while u.get_available_packet_count() > 0:
+			var got := read_stun(u.get_packet())
+			if not got.is_empty() and u.get_packet_ip() == ip:
+				return got
+		OS.delay_msec(5)
 	return {}
+
+
+# ---------------------------------------------------------------------------
+# Anklopfen: Der Gast schickt seine Adresse verschlüsselt über den öffentlichen Nachrichtendienst
+# ntfy.sh an den Gastgeber, damit der ihm entgegenkommt. Kanal und Schlüssel ergeben sich aus dem
+# Einladungscode. Nur dieser Handschlag läuft darüber, das Spiel selbst nie.
+# ---------------------------------------------------------------------------
+const RELAY := "ntfy.sh"
+
+
+static func _norm(c: String) -> String:
+	var t := read_code(c)
+	return make_code(t.ip, t.port, t.pin) if not t.is_empty() else ""
+
+
+static func channel(c: String) -> String:
+	return "endlose" + ("kanal:" + _norm(c)).sha256_text().left(40)
+
+
+static func seal(c: String, d: Dictionary) -> String:
+	var b := JSON.stringify(d).to_utf8_buffer()
+	while b.size() % 16 != 0:
+		b.append(32)
+	var iv := Crypto.new().generate_random_bytes(16)
+	var aes := AESContext.new()
+	aes.start(AESContext.MODE_CBC_ENCRYPT, ("schluessel:" + _norm(c)).sha256_buffer(), iv)
+	return Marshalls.raw_to_base64(iv + aes.update(b))
+
+
+static func unseal(c: String, txt: String) -> Dictionary:
+	var b := Marshalls.base64_to_raw(txt)
+	if b.size() < 32 or b.size() > 1024 or b.size() % 16 != 0:
+		return {}
+	var aes := AESContext.new()
+	aes.start(AESContext.MODE_CBC_DECRYPT, ("schluessel:" + _norm(c)).sha256_buffer(), b.slice(0, 16))
+	var j := JSON.new()
+	if j.parse(aes.update(b.slice(16)).get_string_from_utf8().strip_edges()) != OK or typeof(j.data) != TYPE_DICTIONARY:
+		return {}
+	return j.data
+
+
+func _listen() -> void:
+	_ws = null
+	_ws_ready = false
+	if _public.is_empty():
+		return
+	_ws = WebSocketPeer.new()
+	if _ws.connect_to_url("wss://%s/%s/ws" % [RELAY, channel(code)]) != OK:
+		_ws = null
+	_ws_retry = 10.0
+
+
+func _poll_relay(delta: float) -> void:
+	if not is_host or _public.is_empty() or _thread:
+		return
+	_ws_retry -= delta
+	if _ws == null:
+		if _ws_retry <= 0.0:
+			_listen()
+		return
+	_ws.poll()
+	var st := _ws.get_ready_state()
+	if st == WebSocketPeer.STATE_CLOSED:
+		_ws = null
+		_ws_ready = false
+		_ws_retry = 10.0
+		return
+	if st != WebSocketPeer.STATE_OPEN:
+		return
+	_ws_ready = true
+	while _ws.get_available_packet_count() > 0:
+		var j = JSON.parse_string(_ws.get_packet().get_string_from_utf8())
+		if typeof(j) == TYPE_DICTIONARY and str(j.get("event", "")) == "message":
+			_knocked(unseal(code, str(j.get("message", ""))))
+
+
+func _knocked(d: Dictionary) -> void:
+	if d.is_empty() or int(d.get("pin", -1)) != pin or not str(d.get("ip", "")).is_valid_ip_address():
+		return
+	_come_closer(str(d.ip), int(d.get("port", 0)), bool(d.get("sym", false)), clean_name(str(d.get("name", ""))))
+
+
+func _come_closer(ip: String, prt: int, sym: bool, who: String) -> void:
+	if prt < 1 or prt > 65535 or (is_private(ip) and not g.test.has("stun")):
+		return
+	for p in _punch:
+		if p[0] == ip and p[1] == prt:
+			p[2] = 60.0
+			return
+	if _punch.size() >= 8:
+		return
+	_punch.append([ip, prt, 60.0, sym])
+	if who != "":
+		g.ui.show_hint("%s klopft an, die Verbindung wird aufgebaut …" % who, 5)
+	_set_status("%s klopft an, die Verbindung wird aufgebaut …" % (who if who != "" else "Ein Freund"))
+
+
+# Gast: dem Gastgeber die eigene Adresse schicken
+func _knock() -> void:
+	if _http == null:
+		_http = HTTPRequest.new()
+		_http.timeout = 8.0
+		add_child(_http)
+		_http.request_completed.connect(func(_r, status_code, _h, _b): _relay_result(status_code == 200))
+	if _http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	var body := seal(_target.code, {"ip": _public.ip, "port": _public.port, "sym": _public.sym, "pin": pin, "name": my_name})
+	if _http.request("https://%s/%s" % [RELAY, channel(_target.code)], ["Cache: no", "Firebase: no"], HTTPClient.METHOD_POST, body) != OK:
+		_relay_result(false)
+
+
+func _relay_result(ok: bool) -> void:
+	if joining and answer != "" and relay_failed == ok:
+		relay_failed = not ok
+		_set_status("Der automatische Austausch klappt gerade nicht. Schick deinem Freund diesen Antwort-Code, er trägt ihn bei sich unter Mehrspieler ein." if relay_failed else "Verbinde …")
 
 
 # Gastgeber: Antwort-Code eines Freundes, der nicht durchkommt
@@ -228,8 +363,7 @@ func call_back(txt: String) -> void:
 	if t.is_empty() or t.pin != pin:
 		_set_status("Der Antwort-Code stimmt nicht. Er muss von einem Freund kommen, der gerade deinen Code eingegeben hat.")
 		return
-	_punch.append([t.ip, t.port, 120.0])
-	_set_status("Verbindung zu deinem Freund wird aufgebaut …")
+	_come_closer(t.ip, t.port, false, "")
 
 
 func _poll_punch(delta: float) -> void:
@@ -247,8 +381,23 @@ func _poll_punch(delta: float) -> void:
 		for p in _punch.duplicate():
 			p[2] -= 0.25
 			con.socket_send(p[0], p[1], PackedByteArray([0, 0]))
+			if p[3]: # Anschluss des Gastes nicht genau bekannt: auch die nächsten probieren
+				for k in range(1, 25):
+					con.socket_send(p[0], mini(65535, p[1] + k), PackedByteArray([0, 0]))
 			if p[2] <= 0.0:
 				_punch.erase(p)
+				if names.size() < 2:
+					_set_status(_nat_text())
+					g.ui.show_hint("Die direkte Verbindung kam nicht zustande. Mehr dazu im Menü Mehrspieler.", 6)
+
+
+# Warum es nicht klappt, in verständlichen Worten
+func _nat_text() -> String:
+	if _public.is_empty():
+		return "Keine Verbindung: Deine Internetadresse ließ sich nicht ermitteln. Vielleicht blockiert eine Firewall oder ein VPN das Spiel."
+	if _public.get("sym", false):
+		return "Dein Router lässt keine direkte Verbindung zu. Lass deinen Freund die Fahrt eröffnen, oder nutzt beide ein VPN wie Radmin VPN."
+	return "Es klappt noch nicht. Dein Anschluss ist in Ordnung, vermutlich blockiert der Router oder die Firewall deines Freundes."
 
 
 # Gast: immer wieder anrufen, bis der Gastgeber entgegenkommt
@@ -260,6 +409,12 @@ func _dial() -> void:
 		multiplayer.multiplayer_peer = null
 		return
 	multiplayer.multiplayer_peer = peer
+
+
+func _fail_text() -> String:
+	if not is_private(str(_target.get("ip", ""))) and (_public.is_empty() or _public.get("sym", false)):
+		return _nat_text()
+	return "Keine Antwort vom Gastgeber. Ist seine Fahrt offen, der Code aktuell, und habt ihr beide dieselbe Version?"
 
 
 func cancel_join() -> void:
@@ -333,9 +488,10 @@ func _router_done(ip: String) -> void:
 		code = make_code(ip, port, pin)
 		_set_status("Offen für Freunde im Internet und im Heimnetz.")
 	elif not _public.is_empty():
-		_set_status("Offen. Kommt ein Freund aus dem Internet nicht durch, bekommt er einen Antwort-Code. Trag den hier ein.")
+		_set_status("Offen für Freunde im Internet und im Heimnetz." if not _public.sym else _nat_text())
 	else:
 		_set_status("Offen, aber nur im selben Heimnetz: Es gibt gerade keine Verbindung ins Internet.")
+	_listen()
 	DisplayServer.clipboard_set(code)
 	g.ui.show_hint("Fahrt geöffnet. Code für Freunde: %s (liegt in der Zwischenablage)" % code, 10)
 
@@ -357,10 +513,10 @@ func join(txt: String) -> void:
 	for ip in found:
 		if found[ip].pin == t.pin and found[ip].port == t.port:
 			t.ip = ip
-	connect_to(t.ip, t.port, t.pin)
+	connect_to(t.ip, t.port, t.pin, txt)
 
 
-func connect_to(ip: String, prt: int, pn: int) -> void:
+func connect_to(ip: String, prt: int, pn: int, cd: String = "") -> void:
 	var peer := ENetMultiplayerPeer.new()
 	if peer.create_client(ip, prt) != OK:
 		_set_status("Die Verbindung konnte nicht gestartet werden.")
@@ -370,20 +526,26 @@ func connect_to(ip: String, prt: int, pn: int) -> void:
 	pin = pn
 	joining = true
 	answer = ""
-	_target = {"ip": ip, "port": prt}
-	_local = 0
+	_target = {"ip": ip, "port": prt, "code": cd}
+	relay_failed = false
+	_dial_time = 0.0
+	_knock_t = 0.0
+	var use_local := false
 	_join_t = 12.0
 	_retry = 999.0
 	var txt := "Verbinde …"
 	if not is_private(ip) or g.test.has("stun"):
-		_local = 30000 + randi() % 20000
+		if _local == 0: # bei jedem Versuch derselbe Anschluss, damit die Adresse gleich bleibt
+			_local = 30000 + randi() % 20000
 		_public = _ask_public(_local)
 		if not _public.is_empty():
 			answer = make_code(_public.ip, _public.port, pin)
-			DisplayServer.clipboard_set(answer)
-			txt = "Verbinde … Dauert es länger als 10 Sekunden? Dann schick deinem Freund diesen Antwort-Code zurück (liegt in der Zwischenablage). Er trägt ihn bei sich unter Mehrspieler ein."
-			_join_t = 300.0
+			use_local = true
+			txt = "Verbinde … Das kann bis zu einer halben Minute dauern."
+			_join_t = 180.0
 			_retry = 6.0
+	if not use_local:
+		_local = 0
 	_dial()
 	_set_status(txt)
 
@@ -436,6 +598,10 @@ func _close() -> void:
 	sleepers.clear()
 	stop_search()
 	_punch.clear()
+	if _ws:
+		_ws.close()
+	_ws = null
+	_ws_ready = false
 	_stun_ip = ""
 	if multiplayer.multiplayer_peer:
 		multiplayer.multiplayer_peer.close()
@@ -566,6 +732,8 @@ func hello(version: int, pname: String, puid: String, ppin: int) -> void:
 		pname = "Mitspieler"
 	uids[id] = puid
 	names[id] = pname
+	_punch.clear() # Verbindung steht, weitere Gäste klopfen von selbst wieder an
+	_set_status("Offen für Freunde im Internet und im Heimnetz.")
 	welcome.rpc_id(id, _snapshot(puid), names, seats)
 	for p in names:
 		if p != 1 and p != id:
@@ -1087,14 +1255,23 @@ func _do_sleep_go() -> void:
 func _process(delta: float) -> void:
 	_poll_find(delta)
 	_poll_punch(delta)
+	_poll_relay(delta)
 	if joining:
 		_retry -= delta
 		if _retry <= 0.0:
 			_retry = 6.0
 			_dial()
+		if answer != "" and _target.code != "":
+			_dial_time += delta
+			_knock_t -= delta
+			if _knock_t <= 0.0:
+				_knock_t = 15.0
+				_knock()
+			if _dial_time > 45.0 and _dial_time - delta <= 45.0 and not relay_failed:
+				_set_status("%s Es wird noch weiter versucht." % _fail_text())
 		_join_t -= delta
 		if _join_t <= 0.0:
-			_abort("Keine Antwort vom Gastgeber. Stimmt der Code, und ist die Fahrt noch offen?")
+			_abort(_fail_text())
 		return
 	if not active:
 		return

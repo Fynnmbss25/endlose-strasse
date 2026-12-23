@@ -793,7 +793,9 @@ func _build_mp_menu(theme_root: Control) -> void:
 	mp_answer = _label("", 38, ROAD_YELLOW)
 	mp_answer.add_theme_font_override("font", _font(700, 2))
 	mp_wait.add_child(mp_answer)
-	mp_wait.add_child(_mbutton("Antwort-Code kopieren", func(): DisplayServer.clipboard_set(g.net.answer)))
+	var acopy := _mbutton("Antwort-Code kopieren", func(): DisplayServer.clipboard_set(g.net.answer))
+	mp_wait.add_child(acopy)
+	mp_answer.visibility_changed.connect(func(): acopy.visible = mp_answer.visible)
 	mp_wait.add_child(_mbutton("Abbrechen", func(): g.net.cancel_join()))
 
 	mp_online = VBoxContainer.new()
@@ -810,7 +812,7 @@ func _build_mp_menu(theme_root: Control) -> void:
 	mp_back = VBoxContainer.new()
 	mp_back.add_theme_constant_override("separation", 7)
 	mp_online.add_child(mp_back)
-	mp_back.add_child(_section("Freund kommt nicht durch?"))
+	mp_back.add_child(_section("Notlösung: Antwort-Code eines Freundes"))
 	var brow := HBoxContainer.new()
 	brow.add_theme_constant_override("separation", 8)
 	mp_back_in = _edit("Sein Antwort-Code", 20)
@@ -844,7 +846,8 @@ func _mp_refresh() -> void:
 		return
 	var net: Net = g.net
 	mp_sub.text = net.status if net.status != "" else "Bis zu 4 Spieler. Einer eröffnet die Fahrt und schickt den anderen seinen Code."
-	mp_wait.visible = net.joining and net.answer != ""
+	mp_wait.visible = net.joining
+	mp_answer.visible = net.relay_failed and net.answer != ""
 	mp_answer.text = net.answer
 	mp_offline.visible = not net.active and not mp_wait.visible
 	mp_back.visible = net.is_host
