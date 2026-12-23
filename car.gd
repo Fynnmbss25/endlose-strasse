@@ -3,7 +3,7 @@ extends VehicleBody3D
 # Fahrbare Fahrzeuge mit echter Fahrphysik und den Spielwerten: Tank, Motor, Reifen, Licht.
 # Jedes Fahrzeug hat eigenen Tank, Motor, Reifen, Kofferraum und eigene Upgrades.
 # Vorne ist +z, links ist +x (Godot-Konvention für Fahrzeuge).
-# Modelle: Mint (mint.gg), CC0.
+# Modelle: eigene, mit Blender gebaut (Ordner blender/, Skript autos.py).
 
 const TANK := 25.0 # Tank des Coupés (Grundwert)
 const V_MAX_ROAD := 38.0
@@ -15,25 +15,25 @@ const GROUND_Y := -0.12
 
 # Fahrzeugarten. cab: [Länge als Anteil, Mitte z als Anteil] des Fahrgastraums
 const TYPES := {
-	"coupe": {"name": "Coupé", "model": "car_coupe", "len": 4.75, "mass": 1250.0, "force": 4600.0,
+	"coupe": {"name": "Coupé", "model": "auto_coupe", "w": 0.93, "h": 1.33, "len": 4.75, "mass": 1250.0, "force": 4600.0,
 		"v_road": 38.0, "v_off": 22.0, "grip_off": 1.6, "tank": 25.0, "trunk": 24, "eco": 1.0,
-		"wheel_r": 0.34, "cab": [0.42, -0.05], "paint": true,
+		"wheel_r": 0.34, "cab": [0.36, -0.07],
 		"desc": "Schnell auf der Straße", "price": 380},
-	"sedan": {"name": "Limousine", "model": "wreck_sedan", "len": 4.6, "mass": 1450.0, "force": 4100.0,
+	"sedan": {"name": "Limousine", "model": "auto_sedan", "w": 0.90, "h": 1.60, "len": 4.6, "mass": 1450.0, "force": 4100.0,
 		"v_road": 33.0, "v_off": 19.0, "grip_off": 1.6, "tank": 30.0, "trunk": 22, "eco": 0.75,
-		"wheel_r": 0.36, "cab": [0.45, -0.05], "paint": false, "own_rack": true,
+		"wheel_r": 0.36, "cab": [0.42, -0.06],
 		"desc": "Gemütlich, aber sehr sparsam", "price": 300},
-	"suv": {"name": "Geländewagen", "model": "wreck_suv", "len": 4.6, "mass": 1750.0, "force": 5600.0,
+	"suv": {"name": "Geländewagen", "model": "auto_suv", "w": 0.95, "h": 1.86, "len": 4.6, "mass": 1750.0, "force": 5600.0,
 		"v_road": 34.0, "v_off": 29.0, "grip_off": 2.05, "tank": 40.0, "trunk": 30, "eco": 1.2,
-		"wheel_r": 0.38, "cab": [0.62, -0.12], "paint": false,
+		"wheel_r": 0.38, "cab": [0.6, -0.14],
 		"desc": "Stark im Gelände, großer Tank", "price": 560},
-	"pickup": {"name": "Pickup", "model": "wreck_pickup", "len": 5.2, "mass": 1650.0, "force": 5200.0,
+	"pickup": {"name": "Pickup", "model": "auto_pickup", "w": 0.95, "h": 1.76, "len": 5.2, "mass": 1650.0, "force": 5200.0,
 		"v_road": 33.0, "v_off": 25.0, "grip_off": 1.85, "tank": 35.0, "trunk": 40, "eco": 1.1,
-		"wheel_r": 0.37, "cab": [0.27, 0.12], "paint": false,
+		"wheel_r": 0.37, "cab": [0.23, 0.05],
 		"desc": "Große Ladefläche", "price": 460},
-	"van": {"name": "Transporter", "model": "wreck_van", "len": 4.9, "mass": 1950.0, "force": 5000.0,
+	"van": {"name": "Transporter", "model": "auto_van", "w": 0.93, "h": 2.06, "len": 4.9, "mass": 1950.0, "force": 5000.0,
 		"v_road": 30.0, "v_off": 18.0, "grip_off": 1.55, "tank": 45.0, "trunk": 60, "eco": 1.25,
-		"wheel_r": 0.36, "cab": [0.9, -0.02], "paint": false,
+		"wheel_r": 0.36, "cab": [0.86, -0.04],
 		"desc": "Riesiger Laderaum und Tank, aber träge", "price": 520},
 }
 
@@ -245,8 +245,7 @@ func _build_parts() -> void:
 		for z in [cz - rl / 2, cz, cz + rl / 2]:
 			ry = maxf(ry, _roof_height(x, z))
 	ry += 0.09
-	# die Limousine hat schon einen Gepäckträger mit Koffern auf dem Dach
-	if lvl("rack") > 0 and not spec.get("own_rack", false):
+	if lvl("rack") > 0:
 		for x in [-rw, rw]:
 			B.call(Vector3(0.05, 0.05, rl), Vector3(x, ry, cz), metal)
 		for z in [cz - rl / 2 + 0.05, cz, cz + rl / 2 - 0.05]:
@@ -263,16 +262,12 @@ func _build_parts() -> void:
 		var zl: float = roof.y - 0.16
 		var bx := minf(0.6, half_w * 0.62)
 		var feet := [_roof_height(-bx * 0.75, zl), _roof_height(bx * 0.75, zl)]
-		if spec.get("own_rack", false):
-			# Limousine: Stützen stehen auf den Schienen des vorhandenen Gepäckträgers (hinten frei von Koffern)
-			var rail := minf(_roof_height(-bx * 0.75, roof.x + 0.35), _roof_height(bx * 0.75, roof.x + 0.35))
-			feet = [rail, rail]
 		# Leiste über allem, was auf ihrer Linie liegt (z. B. Koffer), Stützen bis zum Untergrund
 		var yb: float = -INF
 		for k in 7:
 			yb = maxf(yb, _roof_height(-bx + bx * k / 3.0, zl))
 		yb += 0.12
-		if lvl("rack") > 0 and not spec.get("own_rack", false):
+		if lvl("rack") > 0:
 			yb = maxf(yb, ry + 0.06) # auf gleicher Höhe wie der Dachträger
 		B.call(Vector3(bx * 2.0, 0.11, 0.11), Vector3(0, yb, zl), metal)
 		for i in 2:
@@ -373,6 +368,7 @@ func net_state(c: Array) -> void:
 # zwischen zwei Meldungen weiterrechnen und Abweichungen sanft ausgleichen
 func net_step(delta: float) -> void:
 	freeze = true
+	collision_layer = 8
 	impact = 0.0
 	landing = 0.0
 	if not net_ok:
@@ -408,23 +404,18 @@ func _ready() -> void:
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3(0, 0.2, 0.1)
 	collision_layer = 2
-	# Die Spielfigur stößt sich am Auto, schiebt oder schleudert es aber nicht
-	collision_mask = 1
+	# Die Spielfigur stößt sich am Auto, schiebt oder schleudert es aber nicht.
+	# Autos auf diesem PC stoßen zusammen; die der Mitspieler (Ebene 8) übernimmt ram.gd
+	collision_mask = 1 | 2
 	can_sleep = false
 
-	# sichtbares Modell (Mint, CC0), auf die Länge der Fahrzeugart gebracht
-	var mname: String = spec.model
-	var aabb := Models.aabb(mname)
-	model = Models.raw(mname)
-	var s: float = spec.len / aabb.size.z
-	model.scale = Vector3.ONE * s
-	model.position = Vector3(-aabb.get_center().x * s, GROUND_Y - aabb.position.y * s, -aabb.get_center().z * s)
+	# sichtbares Modell in echter Größe; Räder und Lenkrad sind eigene Teile
+	model = Models.raw(spec.model)
+	model.position.y = GROUND_Y
 	add_child(model)
-	if spec.paint:
-		_repaint(model) # Coupé: orange umlackiert
 	half_len = spec.len / 2.0
-	half_w = aabb.size.x * s / 2.0
-	top_y = GROUND_Y + aabb.size.y * s
+	half_w = spec.w
+	top_y = GROUND_Y + float(spec.h)
 
 	# Kollision: Unterbau über die ganze Länge, darüber der Fahrgastraum
 	var cs := CollisionShape3D.new()
@@ -477,7 +468,7 @@ func _ready() -> void:
 	tail_mat.emission_energy_multiplier = 0.0
 	for x in [-0.6, 0.6]:
 		var l := SpotLight3D.new()
-		l.position = Vector3(x, 0.65, half_len - 0.08)
+		l.position = Vector3(x, 0.65, half_len + 0.06)
 		l.rotation = Vector3(-0.09, PI, 0)
 		l.spot_range = 95.0
 		l.spot_angle = 34.0
@@ -487,24 +478,6 @@ func _ready() -> void:
 		l.shadow_enabled = true
 		add_child(l)
 		headlights.append(l)
-		var disc := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.085
-		sm.height = 0.12
-		disc.mesh = sm
-		disc.material_override = head_mat
-		disc.position = Vector3(x, 0.56, half_len - 0.08)
-		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if spec.paint: # nur beim Coupé sitzen die Leuchtkugeln genau in den Scheinwerfern
-			add_child(disc)
-		var tl := MeshInstance3D.new()
-		var tm := BoxMesh.new()
-		tm.size = Vector3(0.3, 0.07, 0.04)
-		tl.mesh = tm
-		tl.material_override = tail_mat
-		tl.position = Vector3(x * 1.05, 0.62, -half_len - 0.01)
-		tl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(tl)
 
 	# Rauch, wenn der Motor schwer beschädigt ist
 	smoke = CPUParticles3D.new()
@@ -581,25 +554,181 @@ func _ready() -> void:
 	dg.set_color(dg.get_point_count() - 1, Color(0.82, 0.72, 0.58, 0.0))
 	dust.color_ramp = dg
 	add_child(dust)
+	paint_model(model, type, paint)
+	_use_lamps()
+	for n in ["Rad_VL", "Rad_VR", "Rad_HL", "Rad_HR"]:
+		var r: Node3D = model.find_child(n, true, false)
+		_rims.append([r, r.transform])
+	_wheel = model.find_child("Lenkrad", true, false)
+	_wheel_base = _wheel.basis
 	apply_upgrades()
 
 
-# Grünen Lack der Vorlage durch den Orange-Lack-Shader ersetzen
-static func _repaint(n: Node) -> void:
-	if n is MeshInstance3D:
-		var mi := n as MeshInstance3D
+# Lackfarben zur Auswahl; -1 = Originallack
+const PAINTS := [Color("#b8302a"), Color("#c2571f"), Color("#d9a520"), Color("#4a7a3a"), Color("#2f8f86"), Color("#2f62b0"), Color("#1f2f55"), Color("#6a3f8f"), Color("#d982a0"), Color("#e6dfce"), Color("#8b9096"), Color("#24262a")]
+const PAINT_NAMES := ["Rot", "Orange", "Gelb", "Grün", "Türkis", "Blau", "Nachtblau", "Lila", "Rosa", "Cremeweiß", "Silber", "Schwarz"]
+# Farbe ab Werk
+const STOCK := {"coupe": Color("#bf571f"), "sedan": Color("#7d9a86"), "suv": Color("#8f9f6a"), "pickup": Color("#7f3f2c"), "van": Color("#c98a3c")}
+var paint := -1
+
+
+func set_paint(p: int) -> void:
+	paint = clampi(p, -1, PAINTS.size() - 1)
+	if model:
+		paint_model(model, type, paint)
+		_use_lamps()
+
+
+# Werkstoffe nach den Namen aus Blender: Lack mit Staub und Rost, Leder mit Narbung, Glas ...
+static func paint_model(n: Node3D, t: String, p: int) -> void:
+	var col: Color = PAINTS[p] if p >= 0 else STOCK[t]
+	var mine := {}
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		if String(mi.name) == "Glas":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		for i in mi.mesh.get_surface_count():
 			var m := mi.mesh.surface_get_material(i) as BaseMaterial3D
-			if m == null or m.albedo_texture == null:
+			if m == null:
 				continue
-			var sm := ShaderMaterial.new()
-			sm.shader = load("res://carpaint.gdshader")
-			sm.set_shader_parameter("alb", m.albedo_texture)
-			sm.set_shader_parameter("orm", m.roughness_texture if m.roughness_texture else m.albedo_texture)
-			sm.set_shader_parameter("nor", m.normal_texture)
-			mi.set_surface_override_material(i, sm)
-	for ch in n.get_children():
-		_repaint(ch)
+			var name := m.resource_name
+			if name == "Lack":
+				if not mine.has(name):
+					mine[name] = _lacquer(col)
+				mi.set_surface_override_material(i, mine[name])
+			elif name == "Lack2":
+				if _shared.get(name) == null:
+					_shared[name] = _lacquer(Color("#e2dccb"))
+				mi.set_surface_override_material(i, _shared[name])
+			else:
+				var key := t + name
+				if _shared.get(key) == null:
+					_shared[key] = _finish(m.duplicate(), name)
+				mi.set_surface_override_material(i, _shared[key])
+
+
+static var _shared := {} # Werkstoffe, die sich alle Autos teilen
+static var _noise := {}
+
+
+static func noise_tex(freq: float, bump: bool) -> NoiseTexture2D:
+	var k := "%s%s" % [freq, bump]
+	if not _noise.has(k):
+		var f := FastNoiseLite.new()
+		f.frequency = freq
+		f.fractal_octaves = 4
+		var x := NoiseTexture2D.new()
+		x.noise = f
+		x.seamless = true
+		x.width = 256
+		x.height = 256
+		x.generate_mipmaps = true
+		x.as_normal_map = bump
+		x.bump_strength = 3.0
+		_noise[k] = x
+	return _noise[k]
+
+
+static func _lacquer(col: Color) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://autolack.gdshader")
+	sm.set_shader_parameter("paint", col)
+	sm.set_shader_parameter("noise", noise_tex(0.02, false))
+	return sm
+
+
+static func _finish(m: StandardMaterial3D, name: String) -> StandardMaterial3D:
+	match name:
+		"Glas":
+			m.albedo_color = Color(0.16, 0.22, 0.21, 0.16)
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.roughness = 0.04
+			m.metallic_specular = 0.8
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		"Leder", "Leder2", "Armatur", "Himmel", "Teppich":
+			m.normal_enabled = true
+			m.normal_texture = noise_tex(0.12, true)
+			m.normal_scale = 0.5
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3.ONE * (3.0 if name == "Teppich" else 6.0)
+		"Chrom":
+			m.roughness = 0.22
+		"Holz":
+			m.albedo_texture = noise_tex(0.02, false)
+			m.albedo_color = Color(0.72, 0.42, 0.24)
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3(0.6, 9.0, 0.6)
+	return m
+
+
+# Scheinwerfer und Rücklichter leuchten mit dem Licht dieses Autos
+func _use_lamps() -> void:
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			var m: Material = mi.mesh.surface_get_material(i)
+			if m and m.resource_name == "Scheinwerfer":
+				mi.set_surface_override_material(i, head_mat)
+			elif m and m.resource_name == "Ruecklicht":
+				mi.set_surface_override_material(i, tail_mat)
+
+
+var _rims := []
+var _wheel: Node3D
+var _wheel_base: Basis
+var _roll := 0.0
+var wheel_turn := 0.0 # Lenkradwinkel, auch für die Hände in der Ego-Perspektive
+
+
+# Räder drehen, einschlagen und federn; Lenkrad mitdrehen
+func _animate(delta: float) -> void:
+	_roll = fmod(_roll + speed * delta / float(spec.wheel_r), TAU)
+	wheel_turn = lerpf(wheel_turn, clampf(steering * 4.5, -2.4, 2.4), 1.0 - exp(-delta * 14.0))
+	_wheel.basis = _wheel_base * Basis(Vector3.BACK, wheel_turn)
+	for i in 4:
+		var r: Node3D = _rims[i][0]
+		var t: Transform3D = _rims[i][1]
+		var spin := _roll
+		if i >= 2 and braking and absf(speed) > 1.0 and slip > 0.6:
+			spin = _roll * 0.2
+		var b := Basis(Vector3.RIGHT, spin)
+		if i < 2:
+			b = Basis(Vector3.UP, wheel_turn / 4.5) * b
+		r.basis = b * t.basis
+		if not remote and not freeze and wheels[i].is_in_contact():
+			var y := clampf(wheels[i].position.y - GROUND_Y - t.origin.y, -0.10, 0.10)
+			r.position.y = lerpf(r.position.y, t.origin.y + y, 1.0 - exp(-delta * 18.0))
+
+
+# Leute im Auto (von außen durch die Scheiben zu sehen): Liste aus [Aussehen, fährt]
+var _people: Node3D
+var _people_key := ""
+
+
+func set_people(list: Array) -> void:
+	var k := str(list)
+	if k == _people_key:
+		return
+	_people_key = k
+	if _people:
+		_people.queue_free()
+		_people = null
+	if list.is_empty():
+		return
+	_people = Node3D.new()
+	add_child(_people)
+	var e: Vector3 = (model.find_child("P_Auge", true, false) as Node3D).position
+	for p in list:
+		var d := Look.clean(p[0]).duplicate()
+		d.hat = 0 # der Hut passt nicht unters Dach
+		d.pack = 0
+		d.size = 1
+		d.build = mini(d.build, 1)
+		var f := Look.figure(d)
+		f.scale *= 0.62
+		f.rotation.y = 0.0
+		f.position = Vector3(e.x if p[1] else -e.x, e.y + GROUND_Y - 0.80, e.z - 0.04)
+		_people.add_child(f)
+		var a := Look.anim_of(f)
+		a.play("drive" if p[1] and a.has_animation("drive") else "sit")
 
 
 var running: bool:
@@ -629,8 +758,43 @@ func place(pos: Vector3, basis_in: Basis) -> void:
 	set_deferred("freeze", false)
 
 
+func net_velocity() -> Vector3:
+	return _net_vel
+
+
+func net_spin() -> Vector3:
+	return _net_ang
+
+
+# Auto eines Mitspielers wurde gerammt: gleich mitbewegen, bis seine nächste Meldung kommt
+func net_push(dv: Vector3) -> void:
+	_net_vel += dv
+
+
+# Leeres Auto, das ein Mitspieler anschiebt: dorthin gleiten, wo es bei ihm steht
+func shift(pos: Vector3, rot: Quaternion, vel: Vector3, spin: Vector3) -> void:
+	sleeping = false
+	if global_position.distance_to(pos) > 4.0:
+		global_position = pos
+		reset_physics_interpolation()
+	global_basis = Basis(global_basis.get_rotation_quaternion().slerp(rot, 0.5))
+	linear_velocity = vel + (pos - global_position) * 6.0
+	angular_velocity = spin
+	_prev_vel = linear_velocity # kein eigener Schaden, der kommt mit dem Endstand
+
+
+# Stoß von einem anderen Auto: push = Kraftstoß, at = Stelle ab der Fahrzeugmitte
+func ram(push: Vector3, at: Vector3) -> void:
+	sleeping = false
+	linear_velocity += push / mass
+	angular_velocity.y = clampf(angular_velocity.y + at.cross(push).y / Ram._spin_mass(self), -5.0, 5.0)
+	_prev_vel = linear_velocity
+	_burst += push.length() / mass # zählt als Aufprall: Schaden, Geräusch, Wackeln
+
+
 # input: {throttle, brake, steer, handbrake}
 func drive(input: Dictionary, delta: float) -> void:
+	collision_layer = 2
 	var fwd := forward()
 	speed = linear_velocity.dot(fwd)
 	on_road = Shape.dist_to_road(global_position.x, global_position.z) < Shape.ROAD_HALF + 0.5
@@ -694,7 +858,7 @@ func drive(input: Dictionary, delta: float) -> void:
 		if hand and i >= 2:
 			grip *= 0.5
 		w.wheel_friction_slip = grip
-		w.wheel_radius = 0.34 if tires[i] > 0.0 else 0.27
+		w.wheel_radius = float(spec.wheel_r) * (1.0 if tires[i] > 0.0 else 0.8)
 	# Roll- und Luftwiderstand, Gelände bremst stärker
 	var v := linear_velocity
 	var drag := v * v.length() * 0.45
@@ -720,8 +884,8 @@ func drive(input: Dictionary, delta: float) -> void:
 	var hv := Vector2(linear_velocity.x, linear_velocity.z)
 	var hp := Vector2(_prev_vel.x, _prev_vel.z)
 	var drop := hp.length() - hv.length()
-	if drop > 0.6:
-		_burst += drop
+	if absf(drop) > 0.6: # auch plötzlich schneller: von hinten gerammt
+		_burst += absf(drop)
 	elif _burst > 0.0:
 		impact = _burst
 		_burst = 0.0
@@ -756,7 +920,7 @@ func update_visuals(night: float) -> void:
 	dust.emitting = dust_enabled and spd > 4.0 and (not on_road or slip > 0.35) and (remote or not freeze)
 	var dark := engine < 15.0
 	smoke.color_ramp.set_color(0, Color(0.18, 0.18, 0.18, 0.6) if dark else Color(0.55, 0.55, 0.55, 0.5))
-	night = night
+	_animate(get_process_delta_time())
 
 
 # Punkte am Auto, an denen man zu Fuß etwas tun kann (in Weltkoordinaten).
@@ -780,20 +944,11 @@ func interact_points() -> Array:
 	]
 
 
-# Augenpunkt für die Fahrersicht (lokal)
-func eye() -> Vector3:
-	if type == "coupe":
-		return Vector3(0, 1.42, 1.3)
-	var cab: Array = spec.cab
-	var front: float = (float(cab[1]) + float(cab[0]) / 2.0) * spec.len
-	return Vector3(0, top_y - 0.28, front - 0.45)
-
-
 # Zustand zum Speichern
 func to_dict() -> Dictionary:
 	var p := global_position
 	return {"id": vid, "type": type, "x": p.x, "y": p.y, "z": p.z, "yaw": atan2(global_basis.z.x, global_basis.z.z),
-		"fuel": fuel, "engine": engine, "tires": tires, "lights": lights, "upgrades": upgrades, "trunk": trunk.items, "leak": leak}
+		"fuel": fuel, "engine": engine, "tires": tires, "lights": lights, "upgrades": upgrades, "trunk": trunk.items, "leak": leak, "paint": paint}
 
 
 # Werte aus dem Spielstand (Position setzt der Aufrufer)
@@ -812,5 +967,7 @@ func from_dict(d: Dictionary) -> void:
 			upgrades[k] = clampi(int(ups[k]), 0, max_lvl(k))
 	trunk.items = d.get("trunk", [])
 	touched = true
+	if int(d.get("paint", -1)) != paint:
+		set_paint(int(d.get("paint", -1)))
 	if spec:
 		apply_upgrades()

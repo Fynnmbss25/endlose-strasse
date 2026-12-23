@@ -22,7 +22,7 @@ var _fall_v := 0.0
 
 func _ready() -> void:
 	collision_layer = 4
-	collision_mask = 1 | 2
+	collision_mask = 1 | 2 | 8
 	floor_snap_length = 0.4
 	floor_max_angle = deg_to_rad(50)
 	var cs := CollisionShape3D.new()
@@ -34,28 +34,18 @@ func _ready() -> void:
 	add_child(cs)
 	model = Node3D.new()
 	add_child(model)
-	var inner := Models.raw("character-male-a")
-	var box := Models.aabb("character-male-a")
-	var k := 1.75 / box.size.y
-	inner.scale = Vector3.ONE * k
-	inner.rotation.y = PI # Modell schaut nach +z, Spielfigur nach -z
-	model.add_child(inner)
-	anim = _find_anim(inner)
-	if anim:
-		for a in ["idle", "walk", "sprint", "fall"]:
-			if anim.has_animation(a):
-				anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+	set_look(Look.DEFAULT)
 	model.visible = false
 
 
-func _find_anim(n: Node) -> AnimationPlayer:
-	if n is AnimationPlayer:
-		return n
-	for c in n.get_children():
-		var a := _find_anim(c)
-		if a:
-			return a
-	return null
+# Aussehen wechseln
+func set_look(d: Dictionary) -> void:
+	for c in model.get_children():
+		c.queue_free()
+	var inner := Look.figure(d)
+	model.add_child(inner)
+	anim = Look.anim_of(inner)
+	_cur_anim = ""
 
 
 func place_at(x: float, z: float, yaw: float) -> void:

@@ -21,6 +21,7 @@ func has_ground(x: float, z: float) -> bool:
 
 var terrain := {} # Vector2i -> Node3D
 var roads := {} # Zeile -> Node3D
+var _pend := [] # beim Bauen: [Hindernis, Pflanzengruppe, Nummer darin]
 var sites := {} # Abschnitt -> gebauter Ort
 var terrain_mat: ShaderMaterial
 var road_mat: ShaderMaterial
@@ -28,6 +29,8 @@ var pole_mesh: ArrayMesh
 var pole_mat: StandardMaterial3D
 var wire_mat: StandardMaterial3D
 var time := 0.0
+var breaker: Breaker # merkt sich, was umgefahren wurde
+var wires := {} # Leitungsstück ab Mast (z) -> Knoten
 var job = null # Gelände-Abschnitt, der gerade gebaut wird
 var outcrops: Array[Vector2] = [] # zuletzt gebaute Felsgruppen (für Testbilder)
 
@@ -89,6 +92,7 @@ func clear() -> void:
 	terrain.clear()
 	roads.clear()
 	sites.clear()
+	wires.clear()
 	job = null
 
 
@@ -166,6 +170,7 @@ func _update_sites(px: float, pz: float, budget: int) -> int:
 		var site := Sites.build(d)
 		add_child(site.node)
 		sites[i] = site
+		_site_breaks(site)
 		built += 1
 		site_built.emit(site)
 	for i in sites.keys():
@@ -352,6 +357,7 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 	var r := Shape.rng(k.x, k.y, 31)
 	var ox := k.x * CHUNK
 	var oz := k.y * CHUNK
+	var last_pos := [Vector3.ZERO]
 	var buckets := {} # "name|variante|Sichtweite" -> [Transform3D]
 	var place := func(count: int, min_road: float) -> Array:
 		var out := []
@@ -384,7 +390,26 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 			y = lo - sink * s
 		var b := Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3.ONE * s)
 		buckets[key].append(Transform3D(b, Vector3(p.x, y, p.y) + b * vars[vi][1]))
-	var collide := func(p: Vector2, rad: float, h: float) -> void:
+		last_pos[0] = buckets[key][-1].origin
+	_pend = []
+	var brk_n := [0]
+	# Pflanze zerstörbar machen: cs = ihre Kollision, key/idx = Platz in der Pflanzengruppe
+	var brk := func(kind: String, p: Vector2, rad: float, h: float, cs: CollisionShape3D, key: String, idx: int) -> void:
+		var e := Breaker.Entry.new()
+		e.id = "t%d,%d:%d" % [k.x, k.y, brk_n[0]]
+		brk_n[0] += 1
+		e.kind = kind
+		e.r = rad
+		e.h = h
+		e.pts = [Vector3(p.x, Shape.ground_height(p.x, p.y), p.y)] as Array[Vector3]
+		e.shapes = [cs] if cs else []
+		_pend.append([e, key, idx])
+	var last := func(name: String) -> Array: # Platz der zuletzt gesetzten Pflanze
+		for key in buckets:
+			if key.begins_with(name + "|") and buckets[key].size() > 0 and buckets[key][-1].origin.distance_to(last_pos[0]) < 0.001:
+				return [key, buckets[key].size() - 1]
+		return ["", -1]
+	var collide := func(p: Vector2, rad: float, h: float) -> CollisionShape3D:
 		var cs := CollisionShape3D.new()
 		var c := CylinderShape3D.new()
 		c.radius = rad
@@ -392,6 +417,7 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 		cs.shape = c
 		cs.position = Vector3(p.x, Shape.ground_height(p.x, p.y) + h * 0.5 - 0.3, p.y)
 		body.add_child(cs)
+		return cs
 	var boulders := ["namaqualand_boulder_02", "namaqualand_boulder_03", "namaqualand_boulder_04", "namaqualand_boulder_05", "namaqualand_boulder_06"]
 	# Dichte je Landschaftszone (Mitte des Abschnitts)
 	var zw := Shape.zone_weights(ox + CHUNK * 0.5, oz + CHUNK * 0.5)
@@ -433,7 +459,8 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 	for p in place.call(cnt.call(2 + r.randi() % 5, "bush"), Shape.ROAD_HALF + 5):
 		var s := 0.7 + r.randf() * 0.6
 		add.call("searsia_burchellii", p, s, 0.05, 230.0)
-		collide.call(p, 0.6 * s, 2.0)
+		var at: Array = last.call("searsia_burchellii")
+		brk.call("bush", p, 0.6 * s, 1.6 * s, collide.call(p, 0.6 * s, 2.0), at[0], at[1])
 	for p in place.call(cnt.call(14 + r.randi() % 16, "bush"), Shape.ROAD_HALF + 3):
 		add.call("wild_rooibos_bush", p, 0.9 + r.randf() * 0.9, 0.05, 150.0)
 	for p in place.call(cnt.call(6 + r.randi() % 10, "succ"), Shape.ROAD_HALF + 2.5):
@@ -462,8 +489,9 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 		var name: String = trees[r.randi() % trees.size()]
 		var s := 0.9 + r.randf() * 0.8 if name == "quiver_tree_01" else 1.0 + r.randf() * 0.9
 		add.call(name, p, s, 0.03, 0.0)
-		collide.call(p, 0.3 * s, 3.0)
-	_scatter_biomes(root, r, ox, oz, place, add, collide)
+		var at: Array = last.call(name)
+		brk.call("trunk", p, 0.3 * s, Models.aabb(name).size.y * s, collide.call(p, 0.3 * s, 3.0), at[0], at[1])
+	_scatter_biomes(root, r, ox, oz, place, add, collide, brk, last)
 	for key in buckets:
 		var parts: PackedStringArray = (key as String).split("|")
 		var v: Array = Models.variants(parts[0])[int(parts[1])]
@@ -488,6 +516,35 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 		if view > 0.0 and view < 200.0:
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(mmi)
+		_link_breaks(root, key, [mm], list)
+
+
+# Zerstörbare Pflanzen einer Gruppe anmelden; schon umgefahrene bleiben weg
+func _link_breaks(root: Node3D, key: String, mms: Array, list: Array) -> void:
+	var gone := Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -1000, 0))
+	for pe in _pend:
+		if pe[1] != key:
+			continue
+		var e: Breaker.Entry = pe[0]
+		var i: int = pe[2]
+		if breaker.broken.has(e.id):
+			for mm in mms:
+				mm.set_instance_transform(i, gone)
+			for cs in e.shapes:
+				cs.free()
+			continue
+		e.take = func() -> Node3D:
+			for mm in mms:
+				mm.set_instance_transform(i, gone)
+			var n := Node3D.new()
+			root.add_child(n)
+			n.position = e.pts[0]
+			var mi := MeshInstance3D.new()
+			mi.mesh = mms[0].mesh
+			mi.transform = Transform3D(list[i].basis, list[i].origin - e.pts[0])
+			n.add_child(mi)
+			return n
+		breaker.add(e, root)
 
 
 # ---------------------------------------------------------------------------
@@ -525,10 +582,37 @@ func _build_road(row: int) -> Node3D:
 	# Strommasten mit Leitungen auf der rechten Seite
 	var body := StaticBody3D.new()
 	root.add_child(body)
-	var lines := PackedVector3Array()
 	var z := ceilf(z0 / POLE_STEP) * POLE_STEP
 	while z < z0 + CHUNK:
-		var p := _pole_pos(z)
+		_pole(root, body, int(z))
+		z += POLE_STEP
+	# Kilometerschild an jedem vollen Kilometer (Fahrtrichtung ist -z)
+	var km := ceili(-(z0 + CHUNK) / 1000.0)
+	var kz := -km * 1000.0
+	if km > 0 and kz >= z0 and kz < z0 + CHUNK:
+		var x := Shape.road_x(kz) + Shape.ROAD_HALF + 1.6
+		var ks := _km_sign("%d km" % km)
+		ks.position = Vector3(x, Shape.ground_height(x, kz), kz)
+		ks.rotation.y = atan(Shape.road_slope(kz))
+		var e := Breaker.Entry.new()
+		e.id = "s%d" % km
+		if breaker.broken.has(e.id):
+			ks.free()
+		else:
+			root.add_child(ks)
+			e.kind = "sign"
+			e.r = 0.35
+			e.h = 2.75
+			e.pts = [ks.position] as Array[Vector3]
+			e.take = func() -> Node3D: return ks
+			breaker.add(e, root)
+	return root
+
+
+func _pole(root: Node3D, body: StaticBody3D, z: int) -> void:
+	var p := _pole_pos(z)
+	var id := "p%d" % z
+	if not breaker.broken.has(id):
 		var pm := MeshInstance3D.new()
 		pm.mesh = pole_mesh
 		pm.material_override = pole_mat
@@ -541,33 +625,78 @@ func _build_road(row: int) -> Node3D:
 		cs.shape = c
 		cs.position = p + Vector3(0, 4, 0)
 		body.add_child(cs)
-		var q := _pole_pos(z + POLE_STEP)
-		for off in [-0.95, 0.0, 0.95]:
-			for s in 10:
-				for t in [s / 10.0, (s + 1) / 10.0]:
-					lines.append(Vector3(p.x + (q.x - p.x) * t + off, p.y + (q.y - p.y) * t + 7.62 - sin(t * PI) * 0.9, p.z + (q.z - p.z) * t))
-		z += POLE_STEP
-	if lines.size() > 0:
-		var am := ArrayMesh.new()
-		var arr := []
-		arr.resize(Mesh.ARRAY_MAX)
-		arr[Mesh.ARRAY_VERTEX] = lines
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
-		var wm := MeshInstance3D.new()
-		wm.mesh = am
-		wm.material_override = wire_mat
-		wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(wm)
-	# Kilometerschild an jedem vollen Kilometer (Fahrtrichtung ist -z)
-	var km := ceili(-(z0 + CHUNK) / 1000.0)
-	var kz := -km * 1000.0
-	if km > 0 and kz >= z0 and kz < z0 + CHUNK:
-		var x := Shape.road_x(kz) + Shape.ROAD_HALF + 1.6
-		var ks := _km_sign("%d km" % km)
-		ks.position = Vector3(x, Shape.ground_height(x, kz), kz)
-		ks.rotation.y = atan(Shape.road_slope(kz))
-		root.add_child(ks)
-	return root
+		var e := Breaker.Entry.new()
+		e.id = id
+		e.kind = "pole"
+		e.r = 0.22
+		e.h = 8.0
+		e.pts = [p] as Array[Vector3]
+		e.shapes = [cs]
+		e.take = func() -> Node3D: return pm
+		e.after = func() -> void: # Leitungen auf beiden Seiten reißen ab
+			for w in [z, z - int(POLE_STEP)]:
+				if wires.has(w) and is_instance_valid(wires[w]):
+					wires[w].visible = false
+		breaker.add(e, root)
+	if breaker.broken.has(id) or breaker.broken.has("p%d" % (z + int(POLE_STEP))):
+		return
+	var q := _pole_pos(z + POLE_STEP)
+	var lines := PackedVector3Array()
+	for off in [-0.95, 0.0, 0.95]:
+		for s in 10:
+			for t in [s / 10.0, (s + 1) / 10.0]:
+				lines.append(Vector3(p.x + (q.x - p.x) * t + off, p.y + (q.y - p.y) * t + 7.62 - sin(t * PI) * 0.9, p.z + (q.z - p.z) * t))
+	var am := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = lines
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
+	var wm := MeshInstance3D.new()
+	wm.mesh = am
+	wm.material_override = wire_mat
+	wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(wm)
+	wires[z] = wm
+
+
+# Zerstörbare Teile eines Ortes anmelden
+func _site_breaks(site: Dictionary) -> void:
+	for j in site.breaks.size():
+		var b: Dictionary = site.breaks[j]
+		var id := "b%d:%d" % [site.def.i, j]
+		if breaker.broken.has(id):
+			b.node.free()
+			for cs in b.shapes:
+				cs.free()
+			drop_box(site, b.boxes)
+			continue
+		var e := Breaker.Entry.new()
+		e.id = id
+		e.kind = b.kind
+		e.r = b.r
+		e.h = b.h
+		for p in b.pts:
+			var w := Shape.site_to_world(site.def, p[0], p[1])
+			e.pts.append(Vector3(w.x, site.def.h0, w.y))
+		e.shapes = b.shapes
+		e.box_id = b.boxes[0] if b.boxes.size() > 0 else ""
+		var n: Node3D = b.node
+		e.take = func() -> Node3D: return n
+		if e.box_id != "":
+			e.after = func() -> void: drop_box(site, b.boxes)
+		breaker.add(e, site.node)
+
+
+func drop_box(site: Dictionary, ids: Array) -> void:
+	site.interactables = site.interactables.filter(func(it): return not ids.has(it.get("id", "")))
+
+
+func box_at(id: String):
+	for i in sites:
+		for it in sites[i].interactables:
+			if it.get("id", "") == id:
+				return it
+	return null
 
 
 func _pole_pos(z: float) -> Vector3:
@@ -615,7 +744,7 @@ func _km_sign(text: String) -> Node3D:
 # ---------------------------------------------------------------------------
 # Bepflanzung und Besonderheiten der Biome (Wald, Gebirge, Vulkanland)
 # ---------------------------------------------------------------------------
-func _scatter_biomes(root: Node3D, r: RandomNumberGenerator, ox: float, oz: float, place: Callable, add: Callable, collide: Callable) -> void:
+func _scatter_biomes(root: Node3D, r: RandomNumberGenerator, ox: float, oz: float, place: Callable, add: Callable, collide: Callable, brk: Callable, last: Callable) -> void:
 	var bw := Shape.biome_weights(ox + CHUNK * 0.5, oz + CHUNK * 0.5)
 	# Punkte nur behalten, wo das Biom an genau dieser Stelle überwiegt (weiche Ränder)
 	var pick := func(count: int, min_road: float, b: int) -> Array:
@@ -634,7 +763,7 @@ func _scatter_biomes(root: Node3D, r: RandomNumberGenerator, ox: float, oz: floa
 			trees[v] = []
 		var b := Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3.ONE * s)
 		trees[v].append(Transform3D(b, Vector3(p.x, Shape.ground_height(p.x, p.y) - 0.15, p.y)))
-		collide.call(p, 0.28 * s, 4.0)
+		brk.call("tree", p, 0.28 * s, Trees.fir(v, 1)[0].get_aabb().size.y * s, collide.call(p, 0.28 * s, 4.0), "T%d" % v, trees[v].size() - 1)
 	var wf: float = bw[Shape.B_FOREST]
 	if wf > 0.02:
 		for p in pick.call(n.call(34, wf), Shape.ROAD_HALF + 7.5, Shape.B_FOREST):
@@ -692,13 +821,17 @@ func _scatter_biomes(root: Node3D, r: RandomNumberGenerator, ox: float, oz: floa
 			if s * sz.y > 0.6:
 				collide.call(p, maxf(sz.x, sz.z) * s * 0.35, sz.y * s)
 		for p in pick.call(n.call(2, wv), Shape.ROAD_HALF + 8, Shape.B_VOLC):
-			add.call("dead_quiver_trunk", p, 0.9 + r.randf() * 0.6, 0.05, 0.0)
+			var s := 0.9 + r.randf() * 0.6
+			add.call("dead_quiver_trunk", p, s, 0.05, 0.0)
+			var at: Array = last.call("dead_quiver_trunk")
+			brk.call("trunk", p, 0.3 * s, Models.aabb("dead_quiver_trunk").size.y * s, null, at[0], at[1])
 		for p in pick.call(n.call(0.8, wv), Shape.ROAD_HALF + 12, Shape.B_VOLC):
 			root.add_child(steam(Vector3(p.x, Shape.ground_height(p.x, p.y), p.y), 0.8 + r.randf() * 0.8))
 		for p in pick.call(n.call(0.6, wv), Shape.ROAD_HALF + 25, Shape.B_VOLC):
 			root.add_child(_lava_pool(p, 2.5 + r.randf() * 3.0))
 	for v in trees:
 		var list: Array = trees[v]
+		var group := []
 		# 0 = volle Krone (nah), 1 = einfache Fassung (fern), 2 = nur Schatten (fester Kegel, viel günstiger)
 		for kind in 3:
 			var mm := MultiMesh.new()
@@ -720,6 +853,8 @@ func _scatter_biomes(root: Node3D, r: RandomNumberGenerator, ox: float, oz: floa
 				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 				mmi.visibility_range_end = 190.0
 			root.add_child(mmi)
+			group.append(mm)
+		_link_breaks(root, "T%d" % v, group, list)
 
 
 static var _steam_mat: StandardMaterial3D

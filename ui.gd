@@ -215,6 +215,7 @@ func _ready() -> void:
 	mv.add_child(btn_new)
 	btn_mode = _mbutton("", _toggle_mode)
 	mv.add_child(_mbutton("Mehrspieler", func(): open_mp(start_menu)))
+	mv.add_child(_mbutton("Figur & Auto", func(): editor.open(start_menu)))
 	mv.add_child(btn_mode)
 	mode_info = _label("", 15, Color(1, 0.9, 0.75, 0.7))
 	mode_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -246,6 +247,7 @@ func _ready() -> void:
 	pv.add_child(btn_to_car)
 	pv.add_child(_mbutton("Auto auf die Straße stellen", func(): g.car_to_road()))
 	pv.add_child(_mbutton("Mehrspieler", func(): open_mp(pause_menu)))
+	pv.add_child(_mbutton("Figur & Auto", func(): editor.open(pause_menu)))
 	pv.add_child(_menu_gap())
 	pv.add_child(_mbutton("Steuerung", func(): open_sub(controls_menu, pause_menu)))
 	pv.add_child(_mbutton("Audio", func(): open_audio(pause_menu)))
@@ -261,6 +263,10 @@ func _ready() -> void:
 	_build_gfx_menu(theme_root)
 	_build_controls_menu(theme_root)
 	_build_mp_menu(theme_root)
+	editor = Editor.new(self)
+	add_child(editor)
+	editor.build(theme_root)
+	g.player.set_look(editor.look)
 	dead_menu = _menu(theme_root, "ENDE DER\nFAHRT", "", 460, Color("#ff9b7a"))
 	var dv: VBoxContainer = dead_menu.get_meta("box")
 	dead_reason = _label("", 26, Color("#ffd0c0"))
@@ -533,6 +539,7 @@ var save_info: Label
 var pause_info: Label
 var btn_to_car: Button
 var controls_menu: Control
+var editor: Editor
 var mp_menu: Control
 var mp_sub: Label
 var mp_code: Label
@@ -932,7 +939,7 @@ func _build_controls_menu(theme_root: Control) -> void:
 	cols.add_theme_constant_override("separation", 48)
 	box.add_child(cols)
 	var groups := [
-		["Im Auto", [[["W", "S"], "Gas und Bremse"], [["A", "D"], "Lenken"], [["Leertaste"], "Handbremse"], [["H"], "Hupe"], [["L"], "Licht"], [["C"], "Kamera wechseln"], [["R"], "Zurück auf die Straße"], [["E"], "Aussteigen"]]],
+		["Im Auto", [[["W", "S"], "Gas und Bremse"], [["A", "D"], "Lenken"], [["Leertaste"], "Handbremse"], [["H"], "Hupe"], [["L"], "Licht"], [["C"], "Außen- oder Ego-Sicht (Maus: umsehen)"], [["R"], "Zurück auf die Straße"], [["E"], "Aussteigen"]]],
 		["Radio", [[["N"], "Radio an/aus"], [["B"], "Nächster Sender"], [["V"], "Lautstärke"]]],
 		["Zu Fuß", [[["W", "A", "S", "D"], "Laufen"], [["Maus"], "Umsehen"], [["Shift"], "Rennen"], [["Leertaste"], "Springen"], [["E"], "Benutzen, Einsteigen"], [["F"], "Taschenlampe"]]],
 		["Allgemein", [[["Tab"], "Inventar"], [["Z"], "Schlafen"], [["M"], "Ton aus"], [["F11"], "Vollbild"], [["Esc"], "Pause"]]],
@@ -1328,7 +1335,9 @@ func update_hud(delta: float) -> void:
 			hint_box.visible = false
 	var car: Car = g.car
 	var on_foot: bool = g.mode == "foot"
-	carbox.visible = not on_foot
+	# In der Ego-Perspektive zeigen Tacho und Tankuhr am Armaturenbrett alles an;
+	# die Anzeige kommt nur, wenn ein Reifen fast hinüber ist
+	carbox.visible = not on_foot and (g.camera_mode != "cockpit" or car.tires.min() < 35.0)
 	crosshair.visible = on_foot and g.foot_cam == "first" and kind == ""
 	# Tacho (Skala passend zur Höchstgeschwindigkeit des Fahrzeugs)
 	var kmh := absf(car.speed) * 3.6
@@ -1465,8 +1474,7 @@ func _item_icon(type: String) -> Texture2D:
 		var raw := Models.raw(spec.model)
 		var ab := Models.aabb(spec.model)
 		raw.position = Vector3(-ab.get_center().x, -ab.position.y, -ab.get_center().z)
-		if spec.paint:
-			Car._repaint(raw)
+		Car.paint_model(raw, type.substr(4), -1)
 		m = Node3D.new()
 		m.add_child(raw)
 		m.rotation.y = -0.5

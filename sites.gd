@@ -198,13 +198,16 @@ static func fridge(k: Kit, x: float, z: float, ry: float, label: String = "Kühl
 
 
 static func crate(k: Kit, x: float, z: float, ry: float = 0.0, label: String = "Kiste", tbl: String = "crate") -> void:
+	k.brk_begin()
 	if not k.model("wooden_crate_01", {"height": 0.75}, x, 0, z, ry, true):
 		k.part(0.9, 0.7, 0.7, "plank", 0, 0, 0, x, z, ry)
 		k.collider(x, z, 0.46, 0.36, ry, 0.75)
 	k.container(x, 0.7, z, label, tbl, 1, 3)
+	k.brk_end("crate", [[x, z]], 0.45, 0.8)
 
 
 static func barrel(k: Kit, x: float, z: float, mat: String = "rust") -> void:
+	k.brk_begin()
 	var name := "barrel_03" if mat == "brandRed" else "Barrel_01"
 	var m := k.model(name, {"height": 0.95}, x, 0, z, x * 1.7, false)
 	if m:
@@ -213,6 +216,7 @@ static func barrel(k: Kit, x: float, z: float, mat: String = "rust") -> void:
 	else:
 		k.cyl(0.32, 0.32, 0.95, 10, mat, x, 0, z)
 	k.circle(x, z, 0.34, 1.0)
+	k.brk_end("barrel", [[x, z]], 0.34, 0.95)
 
 
 static func workbench(k: Kit, x: float, z: float, ry: float, label: String = "Werkbank") -> void:
@@ -223,10 +227,12 @@ static func workbench(k: Kit, x: float, z: float, ry: float, label: String = "We
 
 
 static func trash_bin(k: Kit, x: float, z: float) -> void:
+	k.brk_begin()
 	if not k.model("trashcan", {"height": 0.85}, x, 0, z, 0.0, false):
 		k.cyl(0.28, 0.24, 0.85, 10, "darkMetal", x, 0, z)
 	k.circle(x, z, 0.3, 0.9)
 	k.container(x, 0.9, z, "Mülleimer", "trash", 0, 2)
+	k.brk_end("bin", [[x, z]], 0.3, 0.9)
 
 
 static func tap(k: Kit, x: float, y: float, z: float, works: bool, label: String = "Wasserhahn") -> void:
@@ -403,19 +409,25 @@ static func _gas(k: Kit, r: RandomNumberGenerator) -> void:
 	tap(k, 3.85, 0.9, -2.2, open or r.randf() < 0.4)
 	trash_bin(k, 3.3, -1.3)
 	# Preisschild
+	k.brk_begin()
 	k.solid(0.3, 5, 0.3, "darkMetal", -14, 0, -20)
 	k.box(0.25, 1.8, 3.0, "brandRed" if open else "fadedRed", -14, 4.5, -20)
 	var text := ["TANKSTELLE", "BENZIN $1.20"] if open else ["TANKSTELLE", "GESCHLOSSEN"]
 	var bg := "#c23a2b" if open else "#7a5a50"
 	k.sign_text(text, 2.8, 1.6, -14.13, 5.4, -20, -PI / 2, {"bg": bg, "fg": "#fff6e6"})
 	k.sign_text(text, 2.8, 1.6, -13.87, 5.4, -20, PI / 2, {"bg": bg, "fg": "#fff6e6"})
+	k.brk_end("pole", [[-14, -20]], 0.2, 6.2)
 	if not open:
 		wreck_car(k, 9, 15, 0.6 + r.randf())
 		barrel(k, 15, -10)
 		barrel(k, 15.6, -9.2, "rust2")
 		k.spawn(-6, 0.03, 0.2, "crate", 0.6)
 		for j in 4:
-			k.model("cone", {"height": 0.6}, -12 + r.randf() * 6, 0.03, -10 + r.randf() * 20, r.randf() * 6, false)
+			var cx := -12 + r.randf() * 6
+			var cz := -10 + r.randf() * 20
+			k.brk_begin()
+			k.model("cone", {"height": 0.6}, cx, 0.03, cz, r.randf() * 6, false)
+			k.brk_end("light", [[cx, cz]], 0.2, 0.6)
 		k.model("cardboardBoxClosed", {"height": 0.5}, 12.5, 0.06, -7, 0.3, false)
 	else:
 		barrel(k, 15, -10, "brandRed")
@@ -637,10 +649,12 @@ static func _tower(k: Kit, r: RandomNumberGenerator) -> void:
 
 static func _billboard(k: Kit, r: RandomNumberGenerator) -> void:
 	var lines: Array = _pick(BILLBOARDS, r)
+	k.brk_begin()
 	for z in [-3, 3]:
 		k.solid(0.3, 7, 0.3, "wood", 0, 0, z)
 	k.box(0.2, 3.6, 8.4, "wood", 0.15, 3.4, 0)
 	k.sign_text(lines, 8, 3.4, -0.06, 5.2, 0, -PI / 2, {"bg": "#e8dcc0", "fg": "#8a2f24"})
+	k.brk_end("board", [[0, -3], [0, 3]], 0.25, 6.8)
 
 
 # ---------------------------------------------------------------------------
@@ -1222,8 +1236,7 @@ static func _dealer(k: Kit, r: RandomNumberGenerator) -> void:
 		var ry := -PI / 2.0 + 0.5
 		var o := k.model(spec.model, {"length": spec.len}, -7, -0.04, z, ry, false)
 		if o:
-			if spec.paint:
-				Car._repaint(o)
+			Car.paint_model(o, t, -1)
 			var s: Vector3 = o.get_meta("size")
 			k.collider(-7, z, s.x / 2, s.z / 2, ry, 1.5)
 		var price := roundi(spec.price * mult / 10.0) * 10
@@ -1530,10 +1543,13 @@ static func _geo(k: Kit, r: RandomNumberGenerator) -> void:
 	# Zaun
 	var zf := -14.0
 	while zf <= 14.0:
+		k.brk_begin()
 		k.box(0.08, 2.0, 0.08, "metal", -7.5, 0, zf)
+		if zf < 14.0:
+			for wy in [0.5, 1.1, 1.7]:
+				k.box(0.03, 0.03, 3.5, "metal", -7.5, wy, zf + 1.75)
+		k.brk_end("fence", [[-7.5, zf], [-7.5, minf(14.0, zf + 1.75)]], 0.2 if zf >= 14.0 else 0.85, 1.9)
 		zf += 3.5
-	for wy in [0.5, 1.1, 1.7]:
-		k.box(0.03, 0.03, 28.0, "metal", -7.5, wy, 0)
 	k.sign_text(["GEOTHERMIE-KRAFTWERK", "ZUTRITT VERBOTEN"], 3.8, 1.2, -7.7, 1.2, -12.0, -PI / 2, {"bg": "#3a4a5a"})
 	k.spawn(0.0, 0.1, -3.0, "crate", 0.6)
 	k.light(-2.4, 4.0, -4)

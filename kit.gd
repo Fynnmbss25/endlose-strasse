@@ -501,6 +501,47 @@ func sign_text(lines: Array, w: float, h: float, x: float, y: float, z: float, r
 # ---------------------------------------------------------------------------
 # Abschluss: Meshes erzeugen, Ort in die Welt stellen
 # ---------------------------------------------------------------------------
+# Alles, was zwischen brk_begin und brk_end gebaut wird, ist ein zerstörbares Hindernis.
+# pts: Fußpunkte [x, z], an denen das Auto es treffen kann; der erste ist der Drehpunkt
+var breaks := []
+var _bs := {}
+
+
+func brk_begin() -> void:
+	_bs = {"sts": sts, "rc": root.get_child_count(), "bc": body.get_child_count(), "ic": inter.size()}
+	sts = {}
+
+
+func brk_end(kind: String, pts: Array, r: float, h: float) -> void:
+	var c := Vector3.ZERO
+	for p in pts:
+		c += Vector3(p[0], 0, p[1]) / pts.size()
+	var grp := Node3D.new()
+	grp.position = c
+	for i in range(root.get_child_count() - 1, int(_bs.rc) - 1, -1):
+		var n := root.get_child(i) as Node3D
+		root.remove_child(n)
+		grp.add_child(n)
+		n.position -= c
+	for mat in sts:
+		var mi := MeshInstance3D.new()
+		mi.mesh = sts[mat].commit()
+		mi.material_override = M[mat]
+		mi.set_instance_shader_parameter("site_base", def.h0)
+		mi.position = -c
+		grp.add_child(mi)
+	root.add_child(grp)
+	var shapes := []
+	for i in range(int(_bs.bc), body.get_child_count()):
+		shapes.append(body.get_child(i))
+	var ids := []
+	for i in range(int(_bs.ic), inter.size()):
+		if inter[i].has("id"):
+			ids.append(inter[i].id)
+	sts = _bs.sts
+	breaks.append({"kind": kind, "pts": pts, "r": r, "h": h, "node": grp, "shapes": shapes, "boxes": ids})
+
+
 func finish() -> Dictionary:
 	var d := def
 	root.position = Vector3(d.cx, d.h0, d.cz)
@@ -531,4 +572,4 @@ func finish() -> Dictionary:
 	for l in lights:
 		var w := Shape.site_to_world(d, l.x, l.z)
 		out_l.append(Vector3(w.x, d.h0 + l.y, w.y))
-	return {"def": d, "node": root, "interactables": out_inter, "spawns": out_sp, "lights": out_l, "anims": anims}
+	return {"def": d, "node": root, "interactables": out_inter, "spawns": out_sp, "lights": out_l, "anims": anims, "breaks": breaks}

@@ -430,6 +430,17 @@ func _make_fx() -> void:
 		a = _buf(0.4)
 		_burst(a, 220, 0.35, lvl[1] * 2.5, 0.0, "low")
 		fx[lvl[0]] = _wav(a)
+	a = _buf(0.7)
+	_burst(a, 260, 0.4, 1.6, 0.0, "low")
+	for i in 7:
+		_burst(a, 900 + rng.randf() * 1600, 0.06, 0.5, i * 0.045 + rng.randf() * 0.03, "band", 1.5)
+	fx["crash_wood"] = _wav(a)
+	a = _buf(0.9)
+	_burst(a, 300, 0.3, 1.2, 0.0, "low")
+	for i in 5:
+		_blip(a, 420 + rng.randf() * 1500, 0.35, "tri", 0.09, 300, i * 0.05)
+	_burst(a, 3200, 0.3, 0.35, 0.0, "high")
+	fx["crash_metal"] = _wav(a)
 	for i in 3:
 		a = _buf(0.13)
 		_burst(a, 700 + rng.randf() * 300, 0.11, 0.18 * 3.0, 0.0, "band", 1.2)

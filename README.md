@@ -14,7 +14,9 @@ Die Android-Version liegt im Ordner [android](android) als APK.
 - Endlose, zufällig erzeugte Straße mit Wüste, Nadelwald, Gebirge und Vulkanland, Tag-Nacht-Wechsel
 - Überleben: Gesundheit, Essen, Wasser, Energie
 - Viele Orte: Tankstellen, Diner, Motels, Läden, Autohändler und mehr
-- Mehrere fahrbare Fahrzeuge mit Upgrades
+- Fünf fahrbare Autos mit eigenem Innenraum, Ego-Perspektive, Lackfarben und Upgrades
+- Figur frei gestalten
+- Masten, Bäume, Schilder und Kisten gehen kaputt, Autos krachen ineinander
 - Radio mit 20 Liedern
 - Schwierigkeit steigt mit der Strecke, dazu ein Hardcore-Modus
 - Grafik- und Audio-Einstellungen
@@ -26,3 +28,5 @@ Projektordner in Godot 4 öffnen und über „Projekt > Exportieren“ die Vorla
 ## Mitwirkende Inhalte
 
 Siehe [CREDITS.txt](CREDITS.txt): Modelle und Texturen von Poly Haven, Kenney und Mint (CC0), Musik von Kevin MacLeod (CC BY 4.0).
+
+Die Autos sind mit Blender gebaut, die Skripte dazu liegen im Ordner [blender](blender).

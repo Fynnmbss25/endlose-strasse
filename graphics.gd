@@ -28,6 +28,7 @@ static var clouds := true
 static var heat := true
 static var dust := true
 static var glow := true
+static var mirror := true # Rückspiegel in der Ego-Perspektive (auf „Niedrig“ immer aus)
 
 
 # Werte einer Stufe

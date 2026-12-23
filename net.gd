@@ -4,7 +4,7 @@ extends Node
 # mit seinem PC (ENet, UDP). Der Gastgeber entscheidet bei allem, was es nur einmal gibt
 # (Beute, Fahrersitz, Kofferraum). Fahrzeuge berechnet immer der PC des Fahrers.
 
-const VERSION := 2 # bei Änderungen am Netzwerk-Ablauf erhöhen
+const VERSION := 4 # bei Änderungen am Netzwerk-Ablauf erhöhen
 const PORT := 27515
 const FIND_PORT := 27516
 const MAX_PLAYERS := 4
@@ -27,6 +27,7 @@ var pin := 0
 var code := ""
 var lan_ip := ""
 var names := {} # Spielernummer -> Name (alle, auch man selbst)
+var looks := {} # Spielernummer -> Aussehen
 var remotes := {} # Spielernummer -> RemotePlayer
 var seats := {} # Spielernummer -> [Fahrzeug, fährt]
 var locks := {} # geöffneter Behälter -> Spielernummer
@@ -565,7 +566,7 @@ func _on_connected() -> void:
 	_retry = 999.0
 	_set_status("Verbunden. Die Welt wird übertragen …")
 	_join_t = 20.0
-	hello.rpc_id(1, VERSION, my_name, uid, pin)
+	hello.rpc_id(1, VERSION, my_name, uid, pin, g.ui.editor.look)
 
 
 # Eigene Verbindung schließen (Gastgeber: Fahrt läuft allein weiter)
@@ -706,7 +707,7 @@ func _on_peer(id: int) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func hello(version: int, pname: String, puid: String, ppin: int) -> void:
+func hello(version: int, pname: String, puid: String, ppin: int, look: Dictionary = {}) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if not is_host or names.has(id):
 		return
@@ -732,13 +733,15 @@ func hello(version: int, pname: String, puid: String, ppin: int) -> void:
 		pname = "Mitspieler"
 	uids[id] = puid
 	names[id] = pname
+	looks[1] = g.ui.editor.look
+	looks[id] = Look.clean(look)
 	_punch.clear() # Verbindung steht, weitere Gäste klopfen von selbst wieder an
 	_set_status("Offen für Freunde im Internet und im Heimnetz.")
-	welcome.rpc_id(id, _snapshot(puid), names, seats)
+	welcome.rpc_id(id, _snapshot(puid), names, seats, looks)
 	for p in names:
 		if p != 1 and p != id:
-			joined.rpc_id(p, id, pname)
-	joined(id, pname)
+			joined.rpc_id(p, id, pname, looks[id])
+	joined(id, pname, looks[id])
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -747,8 +750,9 @@ func refused(msg: String) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func joined(id: int, pname: String) -> void:
+func joined(id: int, pname: String, look: Dictionary) -> void:
 	names[id] = pname
+	looks[id] = Look.clean(look)
 	_add_remote(id)
 	g.audio.play("click_on")
 	g.ui.show_hint("%s fährt jetzt mit" % pname, 4)
@@ -756,7 +760,7 @@ func joined(id: int, pname: String) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func welcome(data: Dictionary, all_names: Dictionary, all_seats: Dictionary) -> void:
+func welcome(data: Dictionary, all_names: Dictionary, all_seats: Dictionary, all_looks: Dictionary) -> void:
 	if not joining:
 		return
 	joining = false
@@ -764,6 +768,7 @@ func welcome(data: Dictionary, all_names: Dictionary, all_seats: Dictionary) -> 
 	is_host = false
 	names = all_names
 	seats = all_seats
+	looks = all_looks
 	for id in names:
 		if id != me():
 			_add_remote(id)
@@ -780,6 +785,7 @@ func _add_remote(id: int) -> void:
 	var order := names.keys()
 	order.sort()
 	r.color = RemotePlayer.COLORS[order.find(id) % RemotePlayer.COLORS.size()]
+	r.look = Look.clean(looks.get(id, {}))
 	g.add_child(r)
 	remotes[id] = r
 
@@ -819,6 +825,7 @@ func _remove_player(id: int) -> void:
 	g.ui.show_hint("%s ist ausgestiegen" % names[id], 4)
 	names.erase(id)
 	uids.erase(id)
+	looks.erase(id)
 	sleepers.erase(id)
 	if remotes.has(id):
 		remotes[id].queue_free()
@@ -862,7 +869,7 @@ func ev(kind: String, a: Array) -> void:
 	var from := multiplayer.get_remote_sender_id()
 	if not active or (is_host and not names.has(from)) or (not is_host and from != 1):
 		return
-	if is_host and kind in ["veh", "vehgone", "cont", "drop", "crash"]:
+	if is_host and kind in ["veh", "vehgone", "cont", "drop", "crash", "broke", "ram", "shove"]:
 		_send(kind, a, from)
 	match kind:
 		"veh":
@@ -879,6 +886,19 @@ func ev(kind: String, a: Array) -> void:
 		"crash":
 			if g.mode == "car" and g.riding and g.car.vid == a[0]:
 				g.car.crash = a[1]
+		"shove":
+			g.rams.pushed(str(a[0]), a[1], a[2], a[3], a[4])
+		"ram":
+			g.rams.received(str(a[0]), str(a[1]), a[2], a[3])
+		"broke":
+			g.breaker.smash(str(a[0]), a[1])
+		"look":
+			var who: int = from if is_host else int(a[0])
+			looks[who] = Look.clean(a[1])
+			if is_host:
+				_send("look", [who, looks[who]], from)
+			if remotes.has(who):
+				remotes[who].set_look(looks[who])
 		# --- nur vom Gastgeber ---
 		"gone":
 			if not is_host:
@@ -908,6 +928,12 @@ func ev(kind: String, a: Array) -> void:
 		"ask":
 			if is_host:
 				_ask(from, a[0], a[1])
+
+
+# Eigenes Aussehen nach dem Ändern an alle schicken
+func send_look() -> void:
+	if active:
+		_send("look", [me(), g.ui.editor.look])
 
 
 # Anfrage stellen (der Gastgeber fragt sich selbst)
@@ -1231,6 +1257,15 @@ func set_sleep(on: bool) -> void:
 		ask("sleep", [on])
 
 
+# Wer schläft noch nicht?
+func awake_names() -> String:
+	var out := []
+	for id in names:
+		if id != me() and not sleepers.has(id) and not (remotes.has(id) and remotes[id].dead):
+			out.append(names[id])
+	return ", ".join(out)
+
+
 func _check_sleep() -> void:
 	if not is_host or sleepers.is_empty():
 		return
@@ -1246,7 +1281,8 @@ func _check_sleep() -> void:
 func _do_sleep_go() -> void:
 	if g.sleeping >= 0.0:
 		sleep_go = true
-		g.ui.fade_l.text = "Ihr schlaft …"
+		g.sleep_real = 0.0
+		g.ui.fade_l.text = "Ihr schlaft …\nZ = aufwachen"
 
 
 # ---------------------------------------------------------------------------

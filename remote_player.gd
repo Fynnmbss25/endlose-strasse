@@ -20,6 +20,7 @@ var model: Node3D
 var anim: AnimationPlayer
 var label: Label3D
 var _cur := ""
+var look := Look.DEFAULT
 
 
 func _ready() -> void:
@@ -27,16 +28,7 @@ func _ready() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	model = Node3D.new()
 	add_child(model)
-	var inner := Models.raw("character-male-a")
-	inner.scale = Vector3.ONE * (1.75 / Models.aabb("character-male-a").size.y)
-	inner.rotation.y = PI
-	model.add_child(inner)
-	Models.tint(inner, color, 0.45)
-	anim = _find_anim(inner)
-	if anim:
-		for a in ["idle", "walk", "sprint", "fall"]:
-			if anim.has_animation(a):
-				anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+	set_look(look)
 	label = Label3D.new()
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
@@ -50,14 +42,16 @@ func _ready() -> void:
 	visible = false
 
 
-func _find_anim(n: Node) -> AnimationPlayer:
-	if n is AnimationPlayer:
-		return n
-	for c in n.get_children():
-		var a := _find_anim(c)
-		if a:
-			return a
-	return null
+func set_look(d: Dictionary) -> void:
+	look = d
+	if model == null:
+		return
+	for c in model.get_children():
+		c.queue_free()
+	var inner := Look.figure(d)
+	model.add_child(inner)
+	anim = Look.anim_of(inner)
+	_cur = ""
 
 
 # car: Fahrzeug, in dem er sitzt (oder null), my_car: sitzt man selbst im selben Auto?

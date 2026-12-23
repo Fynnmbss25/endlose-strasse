@@ -3,3 +3,4 @@ build/
 build.zip
 *.tmp
 *.import.tmp
+__pycache__/

@@ -16,6 +16,7 @@ var audio: Synth
 var item_mgr: ItemManager
 var ui: GameUI
 var net: Net
+var breaker: Breaker
 var riding := false # Mehrspieler: sitzt als Beifahrer im Auto
 var cam: Camera3D
 var heat: MeshInstance3D
@@ -42,6 +43,13 @@ var cur_zone := -1
 var state := "start" # start | play | pause | dead
 var mode := "car" # car | foot
 var camera_mode := "chase" # im Auto: chase | cockpit
+var rams := Ram.new(self) # Zusammenstöße mit Autos der Mitspieler
+var cockpit: Cockpit # Innenraum, nur in der Ego-Perspektive vorhanden
+var cab_yaw := 0.0 # Umschauen im Auto
+var cab_pitch := 0.0
+var cab_idle := 0.0 # Sekunden ohne Mausbewegung
+var cab_sway := Vector3.ZERO # Kopf wippt bei Gas, Bremse und Kurven
+var _cab_vel := Vector3.ZERO
 var foot_cam := "first" # zu Fuß: first | third
 var cam_yaw := 0.0
 var cam_pitch := -0.15
@@ -57,6 +65,7 @@ var breakdown_timer := 300.0 # Sekunden Fahrt bis zur nächsten möglichen Panne
 var shake := 0.0
 var flash_on := false
 var sleeping := -1.0 # verbleibende Schlafstunden, -1 = wach
+var sleep_real := 0.0 # echte Sekunden seit dem Hinlegen
 var blink_timer := 12.0
 var blink := 0.0
 var warn_timer := 0.0
@@ -101,7 +110,11 @@ func _ready() -> void:
 				preload_list.append(fn.get_basename())
 	sky = SkyCtl.new()
 	add_child(sky)
+	breaker = Breaker.new()
+	breaker.g = self
+	add_child(breaker)
 	world = World.new()
+	world.breaker = breaker
 	add_child(world)
 	world.site_built.connect(_on_site_built)
 	world.site_removed.connect(func(s): item_mgr.remove_owner(str(s.def.i)))
@@ -235,7 +248,8 @@ func _new_game_state() -> void:
 	odometer = 0.0
 	money = START_MONEY
 	survival.reset()
-	_reset_vehicles("coupe", {})
+	breaker.reset()
+	_reset_vehicles(ui.editor.start_type, {"paint": ui.editor.paint})
 	driven_vid = car.vid
 	backpack.items =[{"type": "water", "fill": 1.0}, {"type": "choco"}]
 	trunk.items = [{"type": "jerry", "fill": 5.0}, {"type": "tire"}, {"type": "canned"}]
@@ -305,6 +319,9 @@ func new_game() -> void:
 
 
 func _rebuild_world(car_z: float) -> void:
+	sleeping = -1.0
+	blink = 0.0
+	fade_alpha = 0.0
 	world.clear()
 	item_mgr.clear_all(true)
 	car.reset_to_road(car_z)
@@ -316,7 +333,7 @@ func _rebuild_world(car_z: float) -> void:
 func start_game(fresh: bool) -> void:
 	if state != "start" or autostart:
 		return
-	if fresh and has_save:
+	if fresh and (has_save or car.type != ui.editor.start_type):
 		new_game()
 		apply_mode(ui.pick_hardcore)
 		has_save = false
@@ -415,6 +432,7 @@ func die(reason: String) -> void:
 		return
 	ui.btn_dead.text = "Neue Fahrt beginnen"
 	state = "dead"
+	sleeping = -1.0
 	if FileAccess.file_exists(SAVE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
 	ui.close()
@@ -457,7 +475,7 @@ func _save_dict() -> Dictionary:
 		"player": {"x": player.global_position.x, "z": player.global_position.z, "yaw": cam_yaw},
 		"backpack": backpack.items, "trunk": trunk.items, "taken": taken.keys(), "containers": containers,
 		"dropped": item_mgr.dropped_list(), "radio": audio.radio_on, "radio_station": audio.station, "radio_volume": audio.volume_i,
-		"players": net.records,
+		"players": net.records, "broken": breaker.broken.keys(),
 	}
 
 
@@ -487,6 +505,7 @@ func _apply_save(data: Dictionary) -> void:
 	for id in data.taken:
 		taken[id] = true
 	containers = data.containers
+	breaker.reset(data.get("broken", []))
 	var c: Dictionary = data.car
 	if not c.has("id"): # Spielstand von vor den Fundfahrzeugen
 		c["id"] = "start"
@@ -569,7 +588,9 @@ func _reset_vehicles(type: String, state: Dictionary) -> void:
 	vehicles.clear()
 	vehicle_states.clear()
 	car = _make_vehicle(type, str(state.get("id", "start")))
-	if not state.is_empty():
+	if state.size() == 1:
+		car.set_paint(int(state.paint)) # neues Auto, nur der Lack ist gewählt
+	elif not state.is_empty():
 		car.from_dict(state)
 	car.touched = true
 
@@ -729,7 +750,7 @@ func _nearest_vehicle(p: Vector3, r: float) -> Car:
 func _player_active(on: bool) -> void:
 	player.visible = on
 	player.collision_layer = 4 if on else 0
-	player.collision_mask = (1 | 2) if on else 0
+	player.collision_mask = (1 | 2 | 8) if on else 0
 
 
 # ---------------------------------------------------------------------------
@@ -893,6 +914,29 @@ func join_world(data: Dictionary) -> void:
 
 func _net_drop(it: Dictionary, pos: Vector3, vel: Vector3) -> void:
 	net.sent_drop(item_mgr.drop(it, pos, vel))
+
+
+# Umgefahrene Kiste: der Inhalt fällt heraus
+func spill_container(id: String, vel: Vector3) -> void:
+	var t = world.box_at(id)
+	if t == null:
+		return
+	var items: Array = containers[id] if containers.has(id) else roll_container(t)
+	for it in items:
+		var side := Vector3(randf_range(-2, 2), randf_range(2, 4), randf_range(-2, 2))
+		_net_drop(it, Vector3(t.x, t.y + 0.3, t.z), vel * 0.35 + side)
+	containers[id] = []
+	net._send("cont", [id, []])
+	if items.size() > 0 and mode == "car":
+		ui.show_hint("Da ist etwas herausgefallen", 2.5)
+
+
+# Lack aus dem Editor auf das eigene Auto bringen
+func paint_my_car(p: int) -> void:
+	if car == null or (state != "start" and state != "pause") or riding or net.is_remote(car.vid) or car.paint == p:
+		return
+	car.set_paint(p)
+	net.send_vehicle(car, false, false)
 
 
 # Hat gerade ein Mitspieler den Kofferraum offen?
@@ -1380,11 +1424,11 @@ func try_sleep() -> void:
 		ui.show_hint("Erst anhalten, dann schlafen", 2)
 		return
 	sleeping = 10.0
+	sleep_real = 0.0
 	if not riding:
 		car.engine_on = false
-	ui.fade_l.text = "Du schläfst …"
+	ui.fade_l.text = "Du schläfst …\nZ = aufwachen"
 	if net.active:
-		ui.fade_l.text = "Warte, bis alle schlafen …\nZ = doch wach bleiben"
 		net.set_sleep(true)
 
 
@@ -1449,6 +1493,7 @@ func _read_input() -> Dictionary:
 		"z": (1.0 if _key(KEY_W) else 0.0) - (1.0 if _key(KEY_S) else 0.0),
 		"run": _key(KEY_SHIFT),
 		"jump": _key(KEY_SPACE),
+		"look_car": look,
 		"look": look + Vector2((1.0 if _key(KEY_RIGHT) else 0.0) - (1.0 if _key(KEY_LEFT) else 0.0), (1.0 if _key(KEY_DOWN) else 0.0) - (1.0 if _key(KEY_UP) else 0.0)) * 0.03,
 	}
 	# Gamepad
@@ -1460,7 +1505,9 @@ func _read_input() -> Dictionary:
 			inp.x = ax
 		if ay != 0.0:
 			inp.z = -ay
-		inp.look += Vector2(_dead(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X)) * 0.05, _dead(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y)) * 0.035)
+		var stick := Vector2(_dead(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X)) * 0.05, _dead(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y)) * 0.035)
+		inp.look += stick
+		inp.look_car += stick
 		var rt := Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT)
 		var lt := Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_LEFT)
 		if rt > 0.05:
@@ -1508,6 +1555,10 @@ func _handle_keys() -> void:
 			if k == KEY_ESCAPE:
 				ui.close_sub(ui.mp_menu)
 			continue
+		if ui.editor.menu.visible:
+			if k == KEY_ESCAPE:
+				ui.close_sub(ui.editor.menu)
+			continue
 		if ui.controls_menu.visible:
 			if k == KEY_ESCAPE:
 				ui.close_sub(ui.controls_menu)
@@ -1523,11 +1574,8 @@ func _handle_keys() -> void:
 		if state == "start" and (k == KEY_ENTER or k == KEY_KP_ENTER):
 			start_game(false)
 			continue
-		if net.active and sleeping >= 0.0 and not net.sleep_go and k == KEY_Z:
-			sleeping = -1.0
-			net.set_sleep(false)
-			if mode == "car" and not riding:
-				car.engine_on = true
+		if sleeping >= 0.0 and state == "play" and k in [KEY_Z, KEY_E]:
+			wake_up("Aufgewacht. Es ist %s Uhr." % format_clock(hours))
 			continue
 		if state != "play" or sleeping >= 0.0:
 			continue
@@ -1550,6 +1598,9 @@ func _handle_keys() -> void:
 			KEY_C:
 				if mode == "car":
 					camera_mode = "cockpit" if camera_mode == "chase" else "chase"
+					cam_init = false
+					if camera_mode == "cockpit":
+						ui.show_hint("Ego-Perspektive: mit der Maus umsehen, C wechselt zurück", 3)
 				else:
 					foot_cam = "third" if foot_cam == "first" else "first"
 			KEY_L:
@@ -1610,7 +1661,10 @@ func _physics_process(delta: float) -> void:
 			v.net_step(delta)
 			continue
 		v.drive(car_in if v == car else parked, delta)
+		breaker.check(v, delta)
 		_car_safety(v)
+	if net.active:
+		rams.step(delta)
 	var cp := car.global_position
 	if state == "play" and cp.distance_to(last_car_pos) < 5.0 and (mode == "car" or not net.active):
 		odometer += Vector2(cp.x - last_car_pos.x, cp.z - last_car_pos.z).length()
@@ -1686,7 +1740,7 @@ func _process(delta: float) -> void:
 					_focus_vehicle(near)
 	var frozen := ui.is_open or sleeping >= 0.0
 	# Maus fangen, wenn man zu Fuß unterwegs ist
-	var want_capture := state == "play" and mode == "foot" and not ui.is_open and sleeping < 0.0 and test.is_empty()
+	var want_capture := state == "play" and (mode == "foot" or camera_mode == "cockpit") and not ui.is_open and sleeping < 0.0 and test.is_empty()
 	if want_capture and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif not want_capture and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -1734,11 +1788,14 @@ func _process(delta: float) -> void:
 	elif state == "start":
 		_advance_time(delta * HOURS_PER_SECOND * 0.2)
 	elif net.active:
-		_advance_time(delta * HOURS_PER_SECOND) # Pause hält die Welt der anderen nicht an
+		if state == "pause":
+			_update_sleep(delta) # wer im Schlaf auf Pause drückt, wacht trotzdem mit den anderen auf
+		if sleeping < 0.0:
+			_advance_time(delta * HOURS_PER_SECOND) # Pause hält die Welt der anderen nicht an
 	# Schwarzblende
 	var want := 0.0
 	if sleeping >= 0.0:
-		want = 1.0
+		want = 0.75 if net.active and not net.sleep_go else 1.0 # beim Warten bleibt die Welt sichtbar
 		fade_alpha = move_toward(fade_alpha, want, delta * 1.5)
 	elif blink > 0.0:
 		fade_alpha = minf(1.0, sin(maxf(0.0, blink) / 1.2 * PI) * 1.2)
@@ -1757,6 +1814,14 @@ func _process(delta: float) -> void:
 			ui.show_hint("%s   Jetzt läuft: %s" % [audio.station_text(), audio.song_text()], 4)
 	audio.set_wind(1.0 if mode == "foot" and state == "play" else 0.0)
 	for vid in vehicles:
+		var folk := []
+		if mode == "car" and car.vid == vid and state != "start" and not (camera_mode == "cockpit" and state != "dead"):
+			folk.append([ui.editor.look, not riding])
+		if net.active:
+			for id in net.seats:
+				if id != net.me() and net.seats[id][0] == vid and net.remotes.has(id):
+					folk.append([net.remotes[id].look, net.seats[id][1]])
+		vehicles[vid].set_people(folk)
 		vehicles[vid].update_visuals(sky.night)
 	player.update_model(mode == "foot" and foot_cam == "third", delta)
 	_update_camera(delta)
@@ -1855,21 +1920,44 @@ func cool_engine(water: Dictionary) -> void:
 	ui.show_hint("Wasser nachgefüllt, der Motor ist abgekühlt", 3)
 
 
-func _update_sleep(_delta: float) -> void:
-	if sleeping < 0.0 or fade_alpha < 0.99 or (net.active and not net.sleep_go):
+func _update_sleep(delta: float) -> void:
+	if sleeping < 0.0:
 		return
-	var step := minf(sleeping, _delta * 3.0)
+	sleep_real += delta
+	if net.active and not net.sleep_go:
+		# im Mehrspieler warten, bis alle liegen; aber nicht ewig
+		var left := ceili(SLEEP_WAIT - sleep_real)
+		if left <= 0:
+			var who := net.awake_names()
+			wake_up("%s möchte gerade nicht schlafen" % who if who != "" else "Schlafen abgebrochen")
+			return
+		ui.fade_l.text = "Warte auf %s … (%d s)\nZ = doch wach bleiben" % [net.awake_names(), left]
+		return
+	if fade_alpha < 0.99 and sleep_real < 2.0:
+		return
+	var step := minf(sleeping, delta * 3.0)
 	sleeping -= step
 	_advance_time(step)
 	survival.update(step, "sleep")
 	var night := hours >= 20.0 or hours < 6.0
-	if sleeping <= 0.0 or (survival.energy >= 99 and not night):
-		sleeping = -1.0
-		net.set_sleep(false)
-		if mode == "car" and not riding:
-			car.engine_on = true
-		ui.show_hint("Ausgeschlafen. Es ist %s Uhr." % format_clock(hours), 3)
-		save_game()
+	if survival.health < 30.0 and (survival.water <= 0.0 or survival.food <= 0.0):
+		wake_up("Du wachst mit %s auf!" % ("schlimmem Durst" if survival.water <= 0.0 else "schlimmem Hunger"))
+	elif sleeping <= 0.001 or (survival.energy >= 99 and not night):
+		wake_up("Ausgeschlafen. Es ist %s Uhr." % format_clock(hours))
+
+
+const SLEEP_WAIT := 40.0 # so lange wartet man im Mehrspieler auf die anderen
+
+
+func wake_up(text: String) -> void:
+	if sleeping < 0.0:
+		return
+	sleeping = -1.0
+	net.set_sleep(false)
+	if mode == "car" and not riding:
+		car.engine_on = true
+	ui.show_hint(text, 3)
+	save_game()
 
 
 func _advance_time(h: float) -> void:
@@ -1909,6 +1997,17 @@ func _warnings(delta: float) -> void:
 func _update_camera(delta: float) -> void:
 	var ct := car.get_global_transform_interpolated()
 	var cpos := ct.origin
+	var inside := mode == "car" and camera_mode == "cockpit" and state in ["play", "pause"]
+	if cockpit != null and (not is_instance_valid(cockpit) or not inside or cockpit.car != car or cockpit.key != Cockpit.key_of(car, ui.editor.look, riding)):
+		if is_instance_valid(cockpit):
+			cockpit.close()
+		cockpit = null
+	if inside and cockpit == null:
+		cockpit = Cockpit.new()
+		cockpit.setup(car, ui.editor.look, riding)
+		cab_yaw = 0.0
+		cab_pitch = 0.0
+		_cab_vel = car.linear_velocity
 	if state == "start" or state == "dead":
 		var t := Time.get_ticks_msec() / 1000.0
 		var f := player.global_position if mode == "foot" else cpos
@@ -1940,8 +2039,7 @@ func _update_camera(delta: float) -> void:
 			cam.look_at(tgt + right * 0.5 + dir * 2.0)
 			cam.fov = 65.0
 	elif camera_mode == "cockpit":
-		cam.global_transform = ct * Transform3D(Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, -0.06), car.eye())
-		cam.fov = 70.0
+		_cockpit_camera(delta, ct)
 	else:
 		var fwd := ct.basis.z
 		var flat := Vector3(fwd.x, 0, fwd.z).normalized()
@@ -1960,6 +2058,27 @@ func _update_camera(delta: float) -> void:
 	if shake > 0.0:
 		cam.global_position += Vector3(randf() - 0.5, randf() - 0.5, 0) * shake * 0.3
 		shake = maxf(0.0, shake - delta * 3.0)
+
+
+# Ego-Perspektive: Kopf im Innenraum, Maus zum Umsehen. Beim Fahren dreht der Blick
+# nach einer Weile von selbst wieder nach vorn.
+func _cockpit_camera(delta: float, ct: Transform3D) -> void:
+	var lk: Vector2 = _input_now.get("look_car", Vector2.ZERO) if state == "play" and not ui.is_open and sleeping < 0.0 else Vector2.ZERO
+	cab_idle = 0.0 if lk.length() > 0.0005 else cab_idle + delta
+	cab_yaw = clampf(cab_yaw - lk.x, -2.6, 2.6)
+	cab_pitch = clampf(cab_pitch - lk.y, -1.0, 0.7)
+	if cab_idle > 2.0 and absf(car.speed) > 4.0 and not riding:
+		cab_yaw = lerpf(cab_yaw, 0.0, 1.0 - exp(-delta * 2.5))
+		cab_pitch = lerpf(cab_pitch, 0.0, 1.0 - exp(-delta * 2.5))
+	var acc := Vector3.ZERO
+	if delta > 0.0 and not car.freeze:
+		acc = ct.basis.inverse() * (car.linear_velocity - _cab_vel) / delta
+	_cab_vel = car.linear_velocity
+	cab_sway = cab_sway.lerp((-acc * 0.0035).limit_length(0.035), 1.0 - exp(-delta * 5.0))
+	var into := clampf(car.steering * 0.35, -0.12, 0.12) # Blick geht leicht in die Kurve
+	cam.global_transform = ct * Transform3D(Basis(Vector3.UP, PI + cab_yaw + into) * Basis(Vector3.RIGHT, cab_pitch - 0.1), cockpit.head(cab_yaw) + cab_sway)
+	cam.fov = 75.0
+	cockpit.update(delta, sky.day, odometer / 1000.0, ("%s MHz" % Synth.STATIONS[audio.station].freq) if audio.radio_on else "AUS", gear_text() if car.running else "–", ct)
 
 
 func _update_lights() -> void:
