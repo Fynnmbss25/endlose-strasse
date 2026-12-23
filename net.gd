@@ -4,7 +4,7 @@ extends Node
 # mit seinem PC (ENet, UDP). Der Gastgeber entscheidet bei allem, was es nur einmal gibt
 # (Beute, Fahrersitz, Kofferraum). Fahrzeuge berechnet immer der PC des Fahrers.
 
-const VERSION := 7 # bei Änderungen am Netzwerk-Ablauf erhöhen
+const VERSION := 8 # bei Änderungen am Netzwerk-Ablauf erhöhen
 const PORT := 27515
 const FIND_PORT := 27516
 const MAX_PLAYERS := 4
@@ -869,7 +869,7 @@ func ev(kind: String, a: Array) -> void:
 	var from := multiplayer.get_remote_sender_id()
 	if not active or (is_host and not names.has(from)) or (not is_host and from != 1):
 		return
-	if is_host and kind in ["veh", "vehgone", "cont", "drop", "crash", "broke", "ram", "shove", "shot", "boom", "zhit", "zdead", "zbite"]:
+	if is_host and kind in ["veh", "vehgone", "cont", "drop", "crash", "broke", "ram", "shove", "shot", "boom", "zhit", "zdead", "zbite", "revive"]:
 		_send(kind, a, from)
 	match kind:
 		"veh":
@@ -894,6 +894,9 @@ func ev(kind: String, a: Array) -> void:
 			g.zombies.net_hit(str(a[0]), a[1], a[2])
 		"zdead":
 			g.zombies.net_dead(str(a[0]), a[1])
+		"revive":
+			if a[0] == me():
+				g.revived(str(a[1]))
 		"zbite":
 			if a[0] == me():
 				g.zombies.bitten(a[1])
@@ -922,7 +925,7 @@ func ev(kind: String, a: Array) -> void:
 			if not is_host:
 				sleepers = a[0]
 				if sleepers.size() > 0 and not sleepers.has(me()) and g.state == "play":
-					g.ui.show_hint("%s möchte schlafen. Anhalten und Z drücken." % names.get(sleepers.keys()[0], "Ein Mitspieler"), 5)
+					g.ui.show_hint("%s möchte schlafen. Anhalten und {sleep} drücken." % names.get(sleepers.keys()[0], "Ein Mitspieler"), 5)
 		"locks":
 			if not is_host:
 				locks = a[0]
@@ -1006,7 +1009,7 @@ func _ask(from: int, kind: String, a: Array) -> void:
 				sleepers.erase(from)
 			_send("sleepers", [sleepers])
 			if a[0] and from != 1 and not sleepers.has(1):
-				g.ui.show_hint("%s möchte schlafen. Anhalten und Z drücken." % names.get(from, "?"), 5)
+				g.ui.show_hint("%s möchte schlafen. Anhalten und {sleep} drücken." % names.get(from, "?"), 5)
 			_check_sleep()
 		"odo":
 			if is_finite(a[0]) and a[0] < g.odometer + 5000.0:
@@ -1146,6 +1149,10 @@ func _apply_seats() -> void:
 		var rem := d != 0 and d != me()
 		if v.remote and not rem:
 			v.remote = false
+			if v.net_ok: # rollt mit seinem Tempo weiter; der Wechsel ist kein Aufprall
+				v.linear_velocity = v.net_velocity()
+				v._prev_vel = v.linear_velocity
+				v._burst = 0.0
 			v.net_ok = false
 		elif rem and not v.remote:
 			v.remote = true
@@ -1232,6 +1239,8 @@ func mv(id: int, a: Array) -> void:
 	r.speed = a[3]
 	r.on_floor = a[4]
 	r.vid = a[5]
+	if a[6] and not r.dead and g.state == "play":
+		g.ui.show_hint("%s ist bewusstlos! Bring einen Verbandskasten hin und drück {use}." % r.pname, 7)
 	r.dead = a[6]
 	r.horn = a[7]
 	r.gun = str(a[9])

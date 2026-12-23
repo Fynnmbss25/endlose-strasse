@@ -132,6 +132,7 @@ var water := 0.0 # wie tief die Räder im Wasser stehen
 var flooded := false # Motor abgesoffen
 var height := 0.0 # Höhe über dem Boden (nur Flugzeug)
 var heavy := 1.0 # schwere Fahrzeuge: stärkere Bremsen und Federn
+var boost := 1.0 # Turbo aus dem Mod-Menü
 var hold := [] # Flug angehalten (Pause): [Tempo, Drehtempo]
 var type := "coupe" # vor add_child setzen
 var spec: Dictionary
@@ -900,6 +901,8 @@ func place(pos: Vector3, basis_in: Basis) -> void:
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	_prev_vel = Vector3.ZERO
+	_burst = 0.0
+	hold = []
 	_last_pos = pos
 	set_deferred("freeze", false)
 
@@ -975,8 +978,8 @@ func drive(input: Dictionary, delta: float) -> void:
 			fuel = maxf(0.0, fuel - 0.025 * delta) # tropft beim Fahren raus
 	var v_road: float = spec.v_road + 3.0 * lvl("motor")
 	var v_off: float = spec.v_off + (7.0 if lvl("offroad") > 0 else 0.0) + 1.5 * lvl("motor")
-	var vmax := (v_road if on_road else v_off) * (1.0 - flats * 0.22) * (0.6 + 0.4 * power)
-	power *= 1.0 + 0.15 * lvl("motor")
+	var vmax := (v_road if on_road else v_off) * (1.0 - flats * 0.22) * (0.6 + 0.4 * power) * boost
+	power *= (1.0 + 0.15 * lvl("motor")) * boost * boost
 	var force := 0.0
 	var brake_f := 0.0
 	if fly:

@@ -81,7 +81,7 @@ func show_state(delta: float, car: Car, my_car: bool, eye: Vector3) -> void:
 		global_position = goal
 	else:
 		global_position = global_position.lerp(goal, 1.0 - exp(-delta * 12.0))
-	model.visible = vid == "" and not dead
+	model.visible = vid == ""
 	model.rotation.y = lerp_angle(model.rotation.y, yaw, minf(1.0, delta * 12.0))
 	label.visible = not my_car
 	label.position.y = 2.1 if car == null else car.top_y + 0.6
@@ -105,6 +105,11 @@ func show_state(delta: float, car: Car, my_car: bool, eye: Vector3) -> void:
 	if anim == null or not model.visible:
 		return
 	var want := "idle"
+	if dead:
+		if _cur != "die" and anim.has_animation("die"):
+			anim.play("die", 0.1)
+			_cur = "die"
+		return
 	if not on_floor:
 		want = "fall"
 	elif speed > 5.0:

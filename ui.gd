@@ -201,9 +201,9 @@ func _ready() -> void:
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 6)
 	foot.alignment = BoxContainer.ALIGNMENT_END
-	foot.add_child(_keycap("Tab"))
-	foot.add_child(_label("oder", 14, Color(1, 1, 1, 0.5)))
-	foot.add_child(_keycap("Esc"))
+	foot_keys = [_keycap("Tab"), _label("oder", 14, Color(1, 1, 1, 0.5)), _keycap("Esc")]
+	for k in foot_keys:
+		foot.add_child(k)
 	foot.add_child(_label("schließt das Fenster", 14, Color(1, 1, 1, 0.5)))
 	wbox.add_child(foot)
 
@@ -252,6 +252,8 @@ func _ready() -> void:
 	pv.add_child(_mbutton("Auto auf die Straße stellen", func(): g.car_to_road()))
 	pv.add_child(_mbutton("Mehrspieler", func(): open_mp(pause_menu)))
 	pv.add_child(_mbutton("Figur & Auto", func(): editor.open(pause_menu)))
+	btn_mods = _mbutton("Mod-Menü", func(): g.mods.open())
+	pv.add_child(btn_mods)
 	pv.add_child(_menu_gap())
 	pv.add_child(_mbutton("Steuerung", func(): open_sub(controls_menu, pause_menu)))
 	pv.add_child(_mbutton("Audio", func(): open_audio(pause_menu)))
@@ -280,9 +282,24 @@ func _ready() -> void:
 	dv.add_child(dead_reason)
 	dv.add_child(dead_stats)
 	dv.add_child(_menu_gap())
-	btn_dead = _mbutton("Neue Fahrt beginnen", func(): g.restart_after_death(), true)
+	btn_dead = _mbutton("Neue Fahrt beginnen", func(): g.dead_button(), true)
 	dv.add_child(btn_dead)
+	btn_dead2 = _mbutton("Neue Fahrt beginnen", func(): g.restart_after_death())
+	dv.add_child(btn_dead2)
+	btn_dead3 = _mbutton("Spiel beenden", func(): g.quit_game())
+	dv.add_child(btn_dead3)
 	dead_menu.visible = false
+	g.pad.build(theme_root)
+
+
+# Zwischen Tastatur und Controller gewechselt: Tastennamen anpassen
+func keys_changed() -> void:
+	foot_keys[0].visible = not g.pad.active
+	foot_keys[1].visible = not g.pad.active
+	editor.tip.text = "Rechter Stick: drehen" if g.pad.active else "Mit der Maus ziehen zum Drehen"
+	(foot_keys[2].get_child(0) as Label).text = g.pad.button_name(JOY_BUTTON_B) if g.pad.active else "Esc"
+	if hint_raw != "" and hint_timer > 0.0:
+		hint_l.text = g.pad.fill(hint_raw)
 
 
 # ---------------------------------------------------------------------------
@@ -565,6 +582,8 @@ var mp_answer: Label
 var mp_back: VBoxContainer # Gastgeber: Antwort-Code eingeben
 var mp_back_in: LineEdit
 var btn_dead: Button
+var btn_dead2: Button
+var btn_dead3: Button
 var sub_back := {} # Untermenü -> Menü, zu dem „Zurück“ führt
 static var _fonts := {}
 
@@ -654,6 +673,16 @@ func _menu(parent: Control, title: String, sub: String, width: float = 430, titl
 	return root
 
 
+# Breite Menüs: das ganze Bild abdunkeln, damit alle Spalten gut lesbar sind
+func darken(menu: Control) -> void:
+	var d := ColorRect.new()
+	d.color = Color(0.05, 0.035, 0.025, 0.6)
+	d.set_anchors_preset(Control.PRESET_FULL_RECT)
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu.add_child(d)
+	menu.move_child(d, 0)
+
+
 func _menu_gap() -> Control:
 	var c := Control.new()
 	c.custom_minimum_size = Vector2(0, 10)
@@ -732,6 +761,7 @@ func _update_pause_info() -> void:
 	pause_info.text = "Tag %d  ·  %02d:%02d Uhr  ·  %.1f km  ·  $%d\nGefahrenstufe %d von 10%s" % [g.day_count, h, mi, g.odometer / 1000.0, g.money, g.stage(), "  ·  HARDCORE" if g.hardcore else ""]
 	# nur zu Fuß sinnvoll
 	btn_to_car.visible = g.mode == "foot"
+	btn_mods.visible = g.mods.free
 
 
 # Untermenüs mit „Zurück“ (Steuerung); Audio und Grafik haben eigene Funktionen
@@ -941,15 +971,16 @@ func _keycap(text: String) -> Control:
 
 func _build_controls_menu(theme_root: Control) -> void:
 	controls_menu = _menu(theme_root, "STEUERUNG", "", 820)
+	darken(controls_menu)
 	var box: VBoxContainer = controls_menu.get_meta("box")
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 48)
 	box.add_child(cols)
 	var groups := [
-		["Im Auto", [[["W", "S"], "Gas und Bremse"], [["A", "D"], "Lenken"], [["Leertaste"], "Handbremse"], [["H"], "Hupe"], [["L"], "Licht"], [["C"], "Außen- oder Ego-Sicht (Maus: umsehen)"], [["R"], "Zurück auf die Straße"], [["E"], "Aussteigen"]]],
+		["Im Auto", [[["W", "S"], "Gas und Bremse"], [["A", "D"], "Lenken"], [["Leertaste"], "Handbremse"], [["H"], "Hupe"], [["L"], "Licht"], [["C"], "Außen- oder Ego-Sicht (Maus: umsehen)"], [["R"], "Zurück auf die Straße"], [["G"], "Aussteigen"]]],
 		["Im Flugzeug", [[["W", "S"], "Gas, langsamer"], [["Leertaste"], "Abheben, steigen"], [["Shift"], "Sinken"], [["A", "D"], "Kurve fliegen"]]],
 		["Radio", [[["N"], "Radio an/aus"], [["B"], "Nächster Sender"], [["V"], "Lautstärke"]]],
-		["Zu Fuß", [[["W", "A", "S", "D"], "Laufen"], [["Maus"], "Umsehen"], [["Shift"], "Rennen"], [["Leertaste"], "Springen"], [["E"], "Benutzen, Einsteigen"], [["F"], "Taschenlampe"], [["Q", "1–9"], "Waffe wechseln"], [["Maus links"], "Schießen, zuschlagen"], [["Maus rechts"], "Zielen"], [["R"], "Nachladen"]]],
+		["Zu Fuß", [[["W", "A", "S", "D"], "Laufen"], [["Maus"], "Umsehen"], [["Shift"], "Rennen"], [["Leertaste"], "Springen"], [["E"], "Benutzen"], [["G"], "Einsteigen"], [["F"], "Taschenlampe"], [["Q", "1–9"], "Waffe wechseln"], [["Maus links"], "Schießen, zuschlagen"], [["Maus rechts"], "Zielen"], [["R"], "Nachladen"]]],
 		["Allgemein", [[["Tab"], "Inventar"], [["Z"], "Schlafen"], [["M"], "Ton aus"], [["F11"], "Vollbild"], [["Esc"], "Pause"]]],
 	]
 	var col: VBoxContainer
@@ -976,6 +1007,10 @@ func _build_controls_menu(theme_root: Control) -> void:
 			row.add_child(_label(e[1], 18, Color(1, 0.95, 0.88)))
 			col.add_child(row)
 	box.add_child(_menu_gap())
+	var padb := _mbutton("Controller-Belegung", func(): open_sub(g.pad.menu, controls_menu))
+	padb.custom_minimum_size = Vector2(430, 0)
+	padb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	box.add_child(padb)
 	var back := _mbutton("Zurück", func(): close_sub(controls_menu))
 	back.custom_minimum_size = Vector2(430, 0)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -996,6 +1031,10 @@ var gauge_max := 160.0
 var gauge_gear := "N"
 var hint_box: Control
 var prompt_box: Control
+var prompt_key: Label
+var hint_raw := ""
+var foot_keys: Array[Control] = [] # Fußzeile der Fenster: [Taste, „oder“, Taste]
+var btn_mods: Button
 var chips_box: HBoxContainer
 var _chips_key := ""
 var day_l: Label
@@ -1244,6 +1283,7 @@ func _build_hud() -> void:
 	var kc := _keycap("E")
 	kc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	prow.add_child(kc)
+	prompt_key = kc.get_child(0)
 	prompt_l = _label("", 19, Color("#ffe6a0"))
 	prow.add_child(prompt_l)
 	pp.visible = false
@@ -1417,6 +1457,8 @@ func _chip_label(text: String, accent: bool) -> Control:
 
 
 func show_hint(text: String, seconds: float = 3.0) -> void:
+	hint_raw = text
+	text = g.pad.fill(text)
 	hint_l.text = text
 	hint_timer = seconds
 	hint_box.visible = text != ""
@@ -1643,7 +1685,8 @@ func _build_wrong_way() -> void:
 	p.visible = false
 
 
-func set_prompt(text: String) -> void:
+func set_prompt(text: String, act: String = "use") -> void:
+	prompt_key.text = g.pad.key(act)
 	prompt_l.text = text
 	prompt_box.visible = text != ""
 
@@ -1979,7 +2022,9 @@ func render() -> void:
 	for c in panel_body.get_children():
 		c.queue_free()
 	var bag: Inventory = g.backpack
-	if kind == "inv":
+	if kind == "mods":
+		g.mods.render(self)
+	elif kind == "inv":
 		_window_head("Inventar" if other == null else other.label, "Gegenstände benutzen, ablegen oder umpacken")
 		var cols := HBoxContainer.new()
 		cols.add_theme_constant_override("separation", 22)

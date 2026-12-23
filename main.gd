@@ -173,9 +173,13 @@ func _ready() -> void:
 		l.shadow_enabled = i == 0
 		add_child(l)
 		site_lights.append(l)
+	mods = Mods.new(self)
+	pad = Pad.new(self)
 	ui = GameUI.new()
 	ui.g = self
+	pad.ui = ui
 	add_child(ui)
+	add_child(pad)
 	# Kamera, Lampen und Berge werden in jedem Bild aus schon interpolierten
 	# Positionen gesetzt. Eine zweite Interpolation würde sie nachziehen lassen
 	# und beim Fahren ruckeln.
@@ -257,6 +261,7 @@ func _ready() -> void:
 # Spielstart, Pause, Speichern
 # ---------------------------------------------------------------------------
 func _new_game_state() -> void:
+	mods.reset()
 	hours = START_HOUR
 	day_count = 1
 	odometer = 0.0
@@ -370,12 +375,12 @@ func _begin() -> void:
 	ui.start_menu.visible = false
 	ui.hud.visible = true
 	if net.active and not net.is_host:
-		ui.show_hint("Du bist bei %s dabei. Tab = Inventar, Esc = Menü" % net.names.get(1, "?"), 6)
+		ui.show_hint("Du bist bei %s dabei. {inv} = Inventar, {pause} = Menü" % net.names.get(1, "?"), 6)
 		goto_friend(1)
 		return
 	if mode == "car":
 		car.engine_on = true
-		ui.show_hint("Gute Fahrt! Die erste Tankstelle kommt gleich. E = Aussteigen, Tab = Inventar", 7)
+		ui.show_hint("Gute Fahrt! Die erste Tankstelle kommt gleich. {enter} = Aussteigen, {inv} = Inventar", 7)
 
 
 func set_paused(p: bool) -> void:
@@ -396,8 +401,7 @@ func quit_game() -> void:
 
 func restart_after_death() -> void:
 	if net.active:
-		_wake_up()
-		return
+		return # hier hilft nur ein Verbandskasten, siehe dead_button
 	ui.dead_menu.visible = false
 	audio.set_paused(false)
 	var hc := hardcore
@@ -407,52 +411,109 @@ func restart_after_death() -> void:
 	autostart = true
 
 
-# Mehrspieler: nach dem Umkippen geht es bei einem Mitspieler weiter, ohne den Rucksack
-func _wake_up() -> void:
+# Nach dem Umkippen: Aufstehen kostet einen Verbandskasten.
+# Hat man keinen, muss im Mehrspieler ein Mitspieler einen bringen; allein ist die Fahrt zu Ende.
+const SAFE_AFTER := 4.0 # so lange kann einem nach dem Aufstehen nichts passieren
+var safe_t := 0.0
+var pad: Pad
+var mods: Mods
+var orbit := Vector2.ZERO # Umsehen mit der Außenkamera
+var died_in_net := false
+
+
+func can_revive() -> bool:
+	return backpack.has("medkit") and (net.active or died_in_net or not hardcore)
+
+
+func _nobody_awake() -> bool:
+	for id in net.remotes:
+		if net.remotes[id].have_data and not net.remotes[id].dead:
+			return false
+	return true
+
+
+func dead_button() -> void:
+	if state != "dead":
+		return
+	if can_revive():
+		backpack.remove(backpack.items.filter(func(it): return it.type == "medkit")[0])
+		_stand_up("Mit dem Verbandskasten wieder auf die Beine gekommen")
+	elif died_in_net:
+		if _nobody_awake():
+			_stand_up("Du bist von allein wieder aufgewacht")
+	else:
+		restart_after_death()
+
+
+# Ein Mitspieler hat geholfen
+func revived(who: String) -> void:
+	if state == "dead":
+		_stand_up("%s hat dich mit einem Verbandskasten gerettet" % who)
+
+
+func _stand_up(text: String) -> void:
 	ui.dead_menu.visible = false
 	ui.hud.visible = true
 	audio.set_paused(false)
-	survival.reset()
 	survival.health = 50.0
-	survival.food = 45.0
-	survival.water = 45.0
-	survival.energy = 55.0
+	survival.food = maxf(survival.food, 45.0)
+	survival.water = maxf(survival.water, 45.0)
+	survival.energy = maxf(survival.energy, 45.0)
+	hurt_by = ""
+	hurt_t = 0.0
+	car.crash = 0.0
+	safe_t = SAFE_AFTER
+	died_in_net = false
 	state = "play"
-	goto_friend(0)
+	last_car_pos = car.global_position
+	save_game()
+	ui.show_hint(text, 5)
 
 
-func _die_in_net(reason: String) -> void:
-	state = "dead"
-	ui.close()
-	if sleeping >= 0.0:
-		sleeping = -1.0
-	net.set_sleep(false)
-	if mode == "car":
-		_leave_car()
-	for it in backpack.items.duplicate():
-		var a := randf() * TAU
-		_net_drop(it, player.global_position + Vector3(0, 1.0, 0), Vector3(cos(a) * 1.5, 1.5, sin(a) * 1.5))
-	backpack.items.clear()
-	ui.dead_reason.text = reason
-	ui.dead_stats.text = "Deine Mitspieler fahren weiter. Dein Rucksack liegt dort, wo du umgekippt bist. Du kannst bei einem Mitspieler wieder aufwachen."
-	ui.btn_dead.text = "Wieder aufwachen"
-	ui.dead_menu.visible = true
-	ui.hud.visible = false
-	audio.set_paused(true)
+# Text und Knöpfe des Endbildschirms; ändert sich, wenn Mitspieler umkippen oder gehen
+func _update_dead_menu() -> void:
+	var n: int = backpack.items.filter(func(it): return it.type == "medkit").size()
+	var t := ""
+	var b := "Neue Fahrt beginnen"
+	var on := true
+	if can_revive():
+		b = "Mit Verbandskasten aufstehen (%d übrig)" % n
+		t = "Du hast einen Verbandskasten dabei und kannst hier wieder aufstehen."
+	elif died_in_net:
+		on = _nobody_awake()
+		b = "Aufwachen" if on else "Warte auf einen Verbandskasten …"
+		t = "Niemand ist mehr wach. Du kommst von allein wieder zu dir." if on else "Zum Aufstehen brauchst du einen Verbandskasten. Ein Mitspieler kann einen zu dir bringen und dich verarzten. Dein Rucksack liegt neben dir."
+	else:
+		t = "Hardcore: Hier hilft auch kein Verbandskasten." if hardcore else "Mit einem Verbandskasten im Rucksack hättest du wieder aufstehen können."
+	if not died_in_net:
+		t += "\n\nDu bist %.1f km weit gekommen, hast %d Tag%s überlebt und Gefahrenstufe %d erreicht.%s" % [odometer / 1000.0, day_count, "" if day_count == 1 else "e", stage(), "\nHardcore-Modus" if hardcore else ""]
+	if ui.dead_stats.text != t:
+		ui.dead_stats.text = t
+	if ui.btn_dead.text != b:
+		ui.btn_dead.text = b
+	ui.btn_dead.disabled = not on
+	ui.btn_dead.modulate.a = 1.0 if on else 0.45
+	ui.btn_dead2.visible = not died_in_net and can_revive()
 
 
 func die(reason: String) -> void:
-	if net.active:
-		_die_in_net(reason)
-		return
-	ui.btn_dead.text = "Neue Fahrt beginnen"
 	state = "dead"
+	died_in_net = net.active
 	sleeping = -1.0
-	if FileAccess.file_exists(SAVE_PATH):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
 	ui.close()
+	if net.active:
+		net.set_sleep(false)
+		if mode == "car":
+			_leave_car()
+		if not can_revive():
+			for it in backpack.items.duplicate():
+				var a := randf() * TAU
+				_net_drop(it, player.global_position + Vector3(0, 1.0, 0), Vector3(cos(a) * 1.5, 1.5, sin(a) * 1.5))
+			backpack.items.clear()
+	elif not can_revive() and FileAccess.file_exists(SAVE_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
 	ui.dead_reason.text = reason
-	ui.dead_stats.text = "Du bist %.1f km weit gekommen, hast %d Tag%s überlebt und Gefahrenstufe %d erreicht.%s" % [odometer / 1000.0, day_count, "" if day_count == 1 else "e", stage(), "\nHardcore-Modus" if hardcore else ""]
+	_update_dead_menu()
 	ui.dead_menu.visible = true
 	ui.hud.visible = false
 	audio.set_paused(true)
@@ -807,7 +868,7 @@ func give_item(it: Dictionary, to_trunk_if_full: bool) -> bool:
 		if Guns.is_gun(it.type):
 			if guns.cur == null and mode == "foot":
 				guns.hold(it)
-				ui.show_hint("%s gezogen. Linke Maustaste = %s, Q = wechseln" % [Items.ITEMS[it.type].name, "zuschlagen" if it.type == "bat" else "schießen, R = nachladen"], 4)
+				ui.show_hint("%s gezogen. {shoot} = %s, {gun_next} = wechseln" % [Items.ITEMS[it.type].name, "zuschlagen" if it.type == "bat" else "schießen, {reload} = nachladen"], 4)
 		return true
 	if to_trunk_if_full and player.global_position.distance_to(car.global_position) < 12 and not _trunk_busy() and trunk.add(it):
 		net.send_vehicle(car, true, false)
@@ -982,12 +1043,13 @@ func _fitting_part():
 
 # Verletzung mit Ursache (Zombies, Explosionen)
 func hurt(dmg: float, reason: String) -> void:
-	if state == "dead":
+	if state == "dead" or safe_t > 0.0 or mods.god:
 		return
 	survival.damage(dmg)
 	hurt_by = reason
 	hurt_t = 4.0
 	shake = maxf(shake, minf(0.8, dmg * 0.03))
+	pad.rumble(0.3 + dmg * 0.02, 0.3 + dmg * 0.03, 0.25)
 	ui.flash_hurt(dmg)
 	if sleeping >= 0.0:
 		wake_up("Du wirst angegriffen!")
@@ -1218,27 +1280,23 @@ func goto_friend(id: int) -> void:
 func exit_car() -> void:
 	if mode != "car":
 		return
-	if absf(car.speed) > MAX_EXIT_SPEED or car.airborne:
+	# auf dem Dach oder der Seite hat kein Rad Bodenkontakt: raus darf man trotzdem
+	if car.linear_velocity.length() > MAX_EXIT_SPEED:
 		ui.show_hint("Erst anhalten, dann aussteigen", 2)
 		return
 	_leave_car()
 	audio.play("thud_m")
-	ui.show_hint("Zu Fuß: WASD laufen, Maus umsehen, E benutzen, Tab Inventar, C Kamera", 6)
+	ui.show_hint("Zu Fuß: {move} laufen, {look} umsehen, {use} benutzen, {enter} einsteigen, {inv} Inventar, {cam} Kamera", 6)
 
 
 func _leave_car() -> void:
 	var t := car.global_transform
-	var side := -1.75 if riding else 1.75 # Beifahrer steigen auf ihrer Seite aus
-	var sz: float = car.spec.get("door", -0.4)
-	var spot := t * Vector3(side, 0.0, sz)
-	if _blocked(spot):
-		spot = t * Vector3(-side, 0.0, sz)
+	var spot := free_beside(car, -1.0 if riding else 1.0) # Beifahrer steigen auf ihrer Seite aus
 	mode = "foot"
 	_player_active(true)
 	cam_yaw = _yaw_of(t.basis) + PI
 	cam_pitch = -0.12
-	player.place_at(spot.x, spot.z, cam_yaw)
-	player.global_position.y = maxf(player.global_position.y, spot.y - 0.2)
+	_put_player(spot, cam_yaw)
 	if not riding:
 		car.engine_on = false
 		net.send_vehicle(car, false, true)
@@ -1259,11 +1317,8 @@ func return_to_car() -> void:
 		return
 	_focus_vehicle(v)
 	var t := v.global_transform
-	var spot := t * Vector3(1.75, 0.0, -0.4)
-	if _blocked(spot):
-		spot = t * Vector3(-1.75, 0.0, -0.4)
-	player.place_at(spot.x, spot.z, 0)
-	player.global_position.y = maxf(player.global_position.y, spot.y - 0.2)
+	var spot := free_beside(v)
+	_put_player(spot, 0.0)
 	cam_yaw = atan2(-(t.origin.x - spot.x), -(t.origin.z - spot.z))
 	cam_pitch = -0.15
 	cam_init = false
@@ -1286,12 +1341,12 @@ func car_to_road() -> void:
 		_focus_vehicle(v)
 	var z := v.global_position.z
 	# nicht mitten in einen Ort oder in ein anderes Fahrzeug stellen: notfalls ein Stück weiter
-	for k in 8:
+	for k in 16:
 		var free := true
 		var x := Shape.road_x(z) + 1.8
 		for vid in vehicles:
 			var o: Car = vehicles[vid]
-			if o != v and Vector2(o.global_position.x - x, o.global_position.z - z).length() < 6.0:
+			if o != v and Vector2(o.global_position.x - x, o.global_position.z - z).length() < maxf(6.0, o.half_len + v.half_len + 0.6):
 				free = false
 		if free:
 			break
@@ -1303,8 +1358,8 @@ func car_to_road() -> void:
 	if mode == "foot":
 		# Spielfigur gleich mitnehmen, damit man nicht zurücklaufen muss
 		var t := v.global_transform
-		var spot := t * Vector3(1.75, 0.0, -0.4)
-		player.place_at(spot.x, spot.z, 0)
+		var spot := free_beside(v)
+		_put_player(spot, 0.0)
 		cam_yaw = atan2(-(t.origin.x - spot.x), -(t.origin.z - spot.z))
 		cam_pitch = -0.15
 	set_paused(false)
@@ -1323,14 +1378,23 @@ func _car_safety(v: Car) -> void:
 	if not world.has_ground(p.x, p.z):
 		# Boden fehlt (noch nicht geladen): Auto festhalten statt fallen lassen
 		if not v.freeze:
+			# (das Tempo merken, sonst zählt das Anhalten als Aufprall gegen eine Wand)
+			v.hold = [v.linear_velocity, v.angular_velocity]
 			v.freeze = true
 			v.linear_velocity = Vector3.ZERO
 			v.angular_velocity = Vector3.ZERO
+			v._prev_vel = Vector3.ZERO
+			v._burst = 0.0
 		return
 	if v.freeze and not loading:
 		v.freeze = false
+		if not v.hold.is_empty():
+			v.linear_velocity = v.hold[0]
+			v.angular_velocity = v.hold[1]
+			v._prev_vel = v.hold[0]
+			v.hold = []
 	var g := Shape.ground_height(p.x, p.z)
-	if p.y < g - 1.5 or not is_finite(p.y) or v.linear_velocity.length() > 80.0:
+	if p.y < g - 1.5 or not is_finite(p.y) or v.linear_velocity.length() > 130.0 * maxf(1.0, v.boost):
 		# unter den Boden gerutscht oder weggeschleudert: wieder hinstellen
 		var yaw := _yaw_of(v.global_basis) if is_finite(p.y) else 0.0
 		if not is_finite(p.x) or not is_finite(p.z):
@@ -1347,6 +1411,143 @@ func _blocked(p: Vector3) -> bool:
 	q.transform = Transform3D(Basis(), p + Vector3(0, 1.0, 0))
 	q.collision_mask = 1
 	return get_world_3d().direct_space_state.intersect_shape(q, 1).size() > 0
+
+
+# Hat die Spielfigur mit den Füßen an dieser Stelle Platz?
+func _fits(p: Vector3, r: float = 0.36) -> bool:
+	var q := PhysicsShapeQueryParameters3D.new()
+	var s := CapsuleShape3D.new()
+	s.radius = r
+	s.height = 1.55
+	q.shape = s
+	q.transform = Transform3D(Basis(), p + Vector3(0, 0.98, 0))
+	q.collision_mask = 1 | 2 | 8 | 16
+	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
+
+
+# Boden unter einem Punkt (Gelände, Steg, Hallenboden), höchstens einen Schritt höher oder tiefer
+func _floor_at(p: Vector3) -> float:
+	var g := Shape.ground_height(p.x, p.z)
+	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.3, 0), p - Vector3(0, 2.5, 0), 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return maxf(g, hit.position.y) if not hit.is_empty() else g
+
+
+# Nächste freie Stelle um einen Punkt herum. from: von dort darf keine Wand dazwischen sein
+func _free_near(c: Vector3, from: Vector3, dirs: Array, near: float, far: float) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	var r := near
+	while r <= far:
+		for d: Vector3 in dirs:
+			var p := c + d * r
+			p.y = _floor_at(p)
+			if not _fits(p):
+				continue
+			var ray := PhysicsRayQueryParameters3D.create(from + Vector3(0, 1.0, 0), p + Vector3(0, 1.0, 0), 1)
+			if space.intersect_ray(ray).is_empty():
+				return p
+		r += 0.35
+	return Vector3.INF
+
+
+# Freie Stelle neben einem Fahrzeug: zuerst an der Tür, dann rundherum. Klappt auch,
+# wenn es auf der Seite oder dem Dach liegt oder zugeparkt ist.
+func free_beside(v: Car, side: float = 1.0) -> Vector3:
+	var t := v.global_transform
+	var yaw := _yaw_of(t.basis)
+	var right := Vector3(cos(yaw), 0, -sin(yaw))
+	var fwd := Vector3(sin(yaw), 0, cos(yaw))
+	if t.basis.y.y < -0.3: # auf dem Dach sind die Seiten vertauscht
+		side = -side
+	var mid := Vector3(t.origin.x, minf(t.origin.y, Shape.ground_height(t.origin.x, t.origin.z) + 0.6) if not v.airborne else t.origin.y, t.origin.z)
+	mid.y = maxf(t.origin.y - 0.5, mid.y)
+	var door: Vector3 = mid + fwd * float(v.spec.get("door", -0.4))
+	var near: float = v.half_w + 0.75
+	for s: float in [side, -side]:
+		var p := _free_near(door, door, [right * s], near, near + 1.1)
+		if p.is_finite():
+			return p
+	for z: float in [0.0, 0.5, -0.5, 0.9, -0.9]:
+		for s: float in [side, -side]:
+			var c := mid + fwd * v.half_len * z
+			var p := _free_near(c, c, [right * s], near, near + 1.1)
+			if p.is_finite():
+				return p
+	var ends := _free_near(mid, mid, [-fwd, fwd], v.half_len + 0.6, v.half_len + 2.5)
+	if ends.is_finite():
+		return ends
+	var round_ := _ring()
+	var any := _free_near(mid, mid, round_, near, v.half_len + 6.0)
+	if any.is_finite():
+		return any
+	any = _free_near(mid, mid + Vector3(0, 60, 0), round_, near, v.half_len + 12.0) # notfalls auch hinter einer Wand
+	return any if any.is_finite() else mid + right * near
+
+
+func _ring() -> Array:
+	var l := []
+	for i in 12:
+		l.append(Vector3(cos(TAU * i / 12.0), 0, sin(TAU * i / 12.0)))
+	return l
+
+
+func _put_player(p: Vector3, yaw: float) -> void:
+	player.place_at(p.x, p.z, yaw)
+	player.global_position.y = maxf(player.global_position.y, p.y + 0.03)
+	player.reset_physics_interpolation()
+	stuck_t = 0.0
+
+
+# Steckt die Figur in einem Auto oder einer Wand (z. B. weil ein Auto über sie gerollt ist),
+# oder hängt sie eingeklemmt in der Luft, wird sie auf die nächste freie Stelle gesetzt.
+var stuck_t := 0.0
+var _stuck_p := Vector3.ZERO
+
+
+func _unstick(delta: float, wants: bool) -> void:
+	var p := player.global_position
+	var moved := p.distance_to(_stuck_p)
+	var inside := not _fits(p + Vector3(0, 0.12, 0), 0.14)
+	var hangs := not player.is_on_floor() and not player.swimming and moved < 0.4 * delta
+	_stuck_p = p
+	if not inside and not hangs:
+		stuck_t = maxf(0.0, stuck_t - delta * 2.0)
+		return
+	stuck_t += delta
+	if stuck_t < (0.35 if inside or wants else 0.8):
+		return
+	stuck_t = 0.0
+	var to := _free_near(p, p, _ring(), 0.35, 6.0)
+	if not to.is_finite():
+		to = _free_near(p, p + Vector3(0, 60, 0), _ring(), 0.35, 14.0)
+	if to.is_finite():
+		_put_player(to, player.model.rotation.y)
+		player.velocity = Vector3.ZERO
+
+
+# Fahrzeug, in das man von hier aus einsteigen kann (Abstand zum Blech, nicht zur Mitte)
+func enterable() -> Car:
+	var best: Car = null
+	var bd := 3.0
+	for v: Car in vehicles.values():
+		if v.remote and absf(v.speed) > MAX_EXIT_SPEED:
+			continue
+		var lp := v.to_local(player.global_position)
+		var d := Vector2(maxf(0.0, absf(lp.x) - v.half_w), maxf(0.0, absf(lp.z) - v.half_len)).length()
+		if d < bd and absf(lp.y) < 4.0:
+			bd = d
+			best = v
+	return best
+
+
+# Eigene Taste zum Einsteigen: egal, wohin man gerade schaut
+func enter_near() -> void:
+	var v := enterable()
+	if v == null:
+		ui.show_hint("Kein Fahrzeug in der Nähe", 1.5)
+		return
+	_focus_vehicle(v)
+	enter_car()
 
 
 func enter_car() -> void:
@@ -1371,11 +1572,11 @@ func _sit_down(drives: bool) -> void:
 	flash_on = false
 	audio.play("thud_m")
 	if riding:
-		ui.show_hint("Du fährst bei %s mit. E = Aussteigen (wenn das Auto steht)" % net.names.get(net.driver_of(car.vid), "einem Mitspieler"), 4)
+		ui.show_hint("Du fährst bei %s mit. {enter} = Aussteigen (wenn das Auto steht)" % net.names.get(net.driver_of(car.vid), "einem Mitspieler"), 4)
 		return
 	car.engine_on = true
 	if car.fly:
-		ui.show_hint("Flugzeug: W Gas. Ab 80 km/h Leertaste halten = abheben und steigen, Shift = sinken, A/D = Kurve", 10)
+		ui.show_hint("Flugzeug: {gas} Gas. Ab 80 km/h {hand} halten = abheben und steigen, {horn} = sinken, {steer} = Kurve", 10)
 	elif car.vid != "start":
 		ui.show_hint("Du fährst jetzt: %s. %s." % [car.display_name(), car.spec.desc], 3)
 	if car.overheat > 0.0:
@@ -1418,6 +1619,10 @@ func find_target():
 			if p.kind == "wheel" and v.tires[p.wheel] >= 95:
 				continue
 			cands.append([p, Vector3(p.x, p.y, p.z), 2.1])
+	for id in net.remotes: # bewusstlose Mitspieler
+		var r: RemotePlayer = net.remotes[id]
+		if r.have_data and r.dead and r.vid == "":
+			cands.append([{"kind": "friend", "id": id, "name": r.pname}, r.pos + Vector3(0, 0.3, 0), 2.6])
 	for c in cands:
 		var pos: Vector3 = c[1]
 		var dx := pos.x - eye.x
@@ -1447,6 +1652,8 @@ func target_label(t: Dictionary) -> String:
 	if t.has("veh"):
 		_focus_vehicle(t.veh) # Tank, Motor usw. beziehen sich auf dieses Fahrzeug
 	match t.kind:
+		"friend":
+			return "%s verarzten (1 Verbandskasten)" % t.name if backpack.has("medkit") else "%s ist bewusstlos – du brauchst einen Verbandskasten" % t.name
 		"item":
 			return "Aufheben: " + Items.label(t.entry.item)
 		"container":
@@ -1485,6 +1692,16 @@ func interact(t) -> void:
 	if t.has("veh"):
 		_focus_vehicle(t.veh)
 	match t.kind:
+		"friend":
+			if not backpack.has("medkit"):
+				ui.show_hint("Du hast keinen Verbandskasten. Es gibt sie in Läden, Schränken und Kisten.", 4)
+				audio.play("error")
+			elif net.remotes.has(t.id) and net.remotes[t.id].dead:
+				backpack.remove(backpack.items.filter(func(it): return it.type == "medkit")[0])
+				net.remotes[t.id].dead = false
+				net._send("revive", [t.id, net.my_name])
+				audio.play("tool")
+				ui.show_hint("%s ist wieder wach" % t.name, 3)
 		"item":
 			var e: Dictionary = t.entry
 			if net.active:
@@ -1628,19 +1845,18 @@ func format_clock(h: float) -> String:
 # Eingabe
 # ---------------------------------------------------------------------------
 func _input(e: InputEvent) -> void:
+	pad.event(e)
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		mouse += (e as InputEventMouseMotion).relative
 	elif e is InputEventKey and e.pressed and not e.echo:
 		pressed.append((e as InputEventKey).physical_keycode)
+		if not get_viewport().gui_get_focus_owner() is LineEdit:
+			mods.key((e as InputEventKey).physical_keycode)
 		if (e as InputEventKey).physical_keycode == KEY_TAB:
 			get_viewport().set_input_as_handled()
 	elif e is InputEventMouseButton and e.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		if mode == "foot" and state == "play" and not ui.is_open:
 			guns.cycle(1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1)
-	elif e is InputEventJoypadButton and e.pressed:
-		var map := {JOY_BUTTON_Y: KEY_E, JOY_BUTTON_RIGHT_SHOULDER: KEY_C, JOY_BUTTON_X: KEY_L, JOY_BUTTON_LEFT_SHOULDER: KEY_TAB, JOY_BUTTON_BACK: KEY_R, JOY_BUTTON_START: KEY_ESCAPE, JOY_BUTTON_DPAD_RIGHT: KEY_Q}
-		if map.has(e.button_index):
-			pressed.append(map[e.button_index])
 
 
 func _key(k: int) -> bool:
@@ -1663,31 +1879,7 @@ func _read_input() -> Dictionary:
 		"look_car": look,
 		"look": look + Vector2((1.0 if _key(KEY_RIGHT) else 0.0) - (1.0 if _key(KEY_LEFT) else 0.0), (1.0 if _key(KEY_DOWN) else 0.0) - (1.0 if _key(KEY_UP) else 0.0)) * 0.03,
 	}
-	# Gamepad
-	for pad in Input.get_connected_joypads():
-		var ax := _dead(Input.get_joy_axis(pad, JOY_AXIS_LEFT_X))
-		var ay := _dead(Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y))
-		if ax != 0.0:
-			inp.steer = -ax
-			inp.x = ax
-		if ay != 0.0:
-			inp.z = -ay
-			inp.pull = ay # im Flugzeug: Stick zu sich ziehen = steigen
-		var stick := Vector2(_dead(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X)) * 0.05, _dead(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y)) * 0.035)
-		inp.look += stick
-		inp.look_car += stick
-		var rt := Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT)
-		var lt := Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_LEFT)
-		if rt > 0.05:
-			inp.throttle = rt
-		if lt > 0.05:
-			inp.brake = lt
-		if Input.is_joy_button_pressed(pad, JOY_BUTTON_A):
-			inp.handbrake = true
-			inp.jump = true
-		if Input.is_joy_button_pressed(pad, JOY_BUTTON_B):
-			inp.horn = true
-		break
+	pad.add_input(inp, minf(get_process_delta_time(), 0.05))
 	# Autopilot für Tests
 	if test.has("drive") and mode == "car":
 		var cp := car.global_position
@@ -1702,16 +1894,24 @@ func _read_input() -> Dictionary:
 	return inp
 
 
-func _dead(v: float) -> float:
-	return v if absf(v) > 0.15 else 0.0
-
-
 func _handle_keys() -> void:
 	var keys := pressed.duplicate()
 	pressed.clear()
 	for k in keys:
 		if k == KEY_F11 or (k == KEY_ENTER and Input.is_key_pressed(KEY_ALT)):
 			toggle_fullscreen()
+			continue
+		if pad.kb.visible:
+			if k == KEY_ESCAPE:
+				pad.kb_close(false)
+			continue
+		if pad.menu.visible:
+			if k == KEY_ESCAPE:
+				if pad.wait_for != null:
+					pad.wait_for = null
+					pad.refresh()
+				else:
+					ui.close_sub(pad.menu)
 			continue
 		if ui.audio_menu.visible:
 			if k == KEY_ESCAPE:
@@ -1765,19 +1965,24 @@ func _handle_keys() -> void:
 					exit_car()
 				else:
 					interact(target)
+			KEY_G:
+				if mode == "car":
+					exit_car()
+				else:
+					enter_near()
 			KEY_C:
 				if mode == "car":
 					camera_mode = "cockpit" if camera_mode == "chase" else "chase"
 					cam_init = false
 					if camera_mode == "cockpit":
-						ui.show_hint("Ego-Perspektive: mit der Maus umsehen, C wechselt zurück", 3)
+						ui.show_hint("Ego-Perspektive: {look} = umsehen, {cam} wechselt zurück", 3)
 				else:
 					foot_cam = "third" if foot_cam == "first" else "first"
 			KEY_L:
 				if mode == "car" and not riding:
 					car.lights = not car.lights
 				elif mode == "foot":
-					guns.reload() # Gamepad: dieselbe Taste
+					guns.reload()
 			KEY_Q:
 				if mode == "foot":
 					guns.cycle()
@@ -1813,9 +2018,7 @@ func _handle_keys() -> void:
 					if absf(car.speed) > 3:
 						ui.show_hint("Erst anhalten", 1.5)
 					else:
-						car.reset_to_road(car.global_position.z)
-						cam_init = false
-						ui.show_hint("Auto zurück auf die Straße geschoben", 2)
+						car_to_road() # achtet darauf, dass dort kein anderes Fahrzeug steht
 				elif mode == "foot":
 					guns.reload()
 
@@ -1865,28 +2068,31 @@ func _physics_process(delta: float) -> void:
 		audio.thud(car.impact * 1.5)
 		if mode == "car":
 			shake = minf(1.5, car.impact * 0.12)
+			pad.rumble(car.impact * 0.06, car.impact * 0.09, 0.3)
 	if mode == "car" and car.flooded and not was_flooded:
 		audio.play("pour")
-		ui.show_hint("Der Motor ist abgesoffen! Stell das Auto mit R (oder im Pausemenü) zurück auf die Straße.", 6)
+		ui.show_hint("Der Motor ist abgesoffen! Stell das Auto mit {reset} (oder im Pausemenü) zurück auf die Straße.", 6)
 	was_flooded = car.flooded
 	if car.landing > 3.0:
 		audio.thud(car.landing)
 		if mode == "car":
 			shake = maxf(shake, minf(1.0, car.landing * 0.06))
+			pad.rumble(0.2, car.landing * 0.07, 0.2)
 	if mode == "foot":
 		var tired := 0.75 if survival.energy < 10 else 1.0
 		var mv := {"x": 0.0, "z": 0.0}
 		if not frozen and not inp.is_empty():
-			mv = {"x": inp.x, "z": inp.z, "run": inp.run and survival.energy > 5, "jump": inp.jump, "speed_mul": tired}
+			mv = {"x": inp.x, "z": inp.z, "run": inp.run and survival.energy > 5, "jump": inp.jump, "speed_mul": tired * (2.0 if mods.legs else 1.0), "jump_mul": 1.9 if mods.legs else 1.0}
 		player.step(delta, mv, cam_yaw)
+		_unstick(delta, mv.x != 0.0 or mv.z != 0.0)
 		if player.step_event:
 			audio.step(Shape.dist_to_road(player.global_position.x, player.global_position.z) < Shape.ROAD_HALF)
 		if player.landing > 3.0:
 			audio.step(false)
 		if player.splash:
 			audio.play("pour")
-		if player.landing > 10.0:
-			survival.damage((player.landing - 10.0) * 6.0)
+		if player.landing > 10.0 and not mods.legs:
+			hurt((player.landing - 10.0) * 6.0, "Du bist zu tief gestürzt.")
 			ui.show_hint("Autsch!", 1.5)
 	else:
 		player.global_position = cp + Vector3(0, 0.5, 0)
@@ -1896,6 +2102,9 @@ func _process(delta: float) -> void:
 	delta = minf(delta, 0.05)
 	_input_now = _read_input()
 	_handle_keys()
+	if mods.wants_open:
+		mods.open()
+	mods.update()
 	var focus := player.global_position if mode == "foot" else car.global_position
 	# Welt laden: beim Start alles, danach ein Abschnitt pro Bild
 	if loading:
@@ -1945,6 +2154,9 @@ func _process(delta: float) -> void:
 	elif not want_capture and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+	safe_t = maxf(0.0, safe_t - delta)
+	if state == "dead":
+		_update_dead_menu()
 	if state == "play":
 		_update_sleep(delta)
 		if mode == "foot" and not frozen:
@@ -1962,7 +2174,7 @@ func _process(delta: float) -> void:
 			if net.active and mode == "car" and not riding and car.crash > limit:
 				net._send("crash", [car.vid, car.crash])
 			if mode == "car" and car.crash > limit:
-				survival.damage((car.crash - limit) * 2.5 * hard_mul(0.6, 1.6))
+				hurt((car.crash - limit) * 2.5 * hard_mul(0.6, 1.6), "Du hattest einen schweren Unfall.")
 				ui.show_hint("Unfall! Motor %d %%" % roundi(car.engine), 2.5)
 			car.crash = 0.0
 		# Sekundenschlaf bei großer Müdigkeit
@@ -1975,7 +2187,18 @@ func _process(delta: float) -> void:
 			blink -= delta
 			ui.fade_l.text = ""
 		target = null if frozen else find_target()
-		ui.set_prompt(target_label(target) if target != null and not ui.is_open and sleeping < 0.0 else "")
+		var ask := ""
+		var act := "use"
+		if not frozen and mode == "foot":
+			var ev := enterable()
+			if target != null:
+				ask = target_label(target)
+				if target.kind == "door":
+					act = "enter"
+			elif ev != null:
+				ask = "Mitfahren" if net.is_remote(ev.vid) else "Einsteigen: " + ev.display_name()
+				act = "enter"
+		ui.set_prompt(ask, act)
 		save_timer -= delta
 		if save_timer <= 0.0:
 			save_timer = 60.0
@@ -2191,6 +2414,8 @@ func wake_up(text: String) -> void:
 
 
 func _advance_time(h: float) -> void:
+	if mods.clock and sleeping < 0.0 and mods.can_world():
+		return
 	hours += h
 	while hours >= 24.0:
 		hours -= 24.0
@@ -2204,11 +2429,11 @@ func _warnings(delta: float) -> void:
 	warn_timer = 25.0
 	var on_foot := mode == "foot"
 	if survival.water < 20:
-		ui.show_hint("Du hast Durst. Trink etwas (Tab).", 4)
+		ui.show_hint("Du hast Durst. Trink etwas ({inv}).", 4)
 	elif survival.food < 20:
-		ui.show_hint("Du hast Hunger. Iss etwas (Tab).", 4)
+		ui.show_hint("Du hast Hunger. Iss etwas ({inv}).", 4)
 	elif survival.energy < 15:
-		ui.show_hint("Du bist sehr müde. Halte an und schlaf im Auto (Z).", 5)
+		ui.show_hint("Du bist sehr müde. Halte an und schlaf im Auto ({sleep}).", 5)
 	elif not on_foot and car.fuel < 3 and car.fuel > 0:
 		ui.show_hint("Der Tank ist fast leer!", 4)
 	elif not on_foot and car.leak:
@@ -2216,7 +2441,7 @@ func _warnings(delta: float) -> void:
 	elif not on_foot and car.engine < 25:
 		ui.show_hint("Der Motor raucht. Repariere ihn mit einem Werkzeugkasten.", 4)
 	elif not on_foot and sky.night > 0.5 and not car.lights:
-		ui.show_hint("Es wird dunkel: L schaltet das Licht ein", 4)
+		ui.show_hint("Es wird dunkel: {lights} schaltet das Licht ein", 4)
 	else:
 		warn_timer = 3.0
 
@@ -2283,8 +2508,16 @@ func _update_camera(delta: float) -> void:
 		cam_pos = cam_pos.lerp(tp, 1.0 - exp(-delta * (6.0 + maxf(0.0, absf(car.speed) - 38.0) * 0.2)))
 		cam_look = cam_look.lerp(lk, 1.0 - exp(-delta * 12.0))
 		cam_pos.y = maxf(cam_pos.y, Shape.surface_height(cam_pos.x, cam_pos.z) + 0.8)
-		cam.global_position = cam_pos
-		cam.look_at(cam_look)
+		var o := pad.orbit()
+		orbit = Vector2(lerp_angle(orbit.x, o.x, 1.0 - exp(-delta * 9.0)), lerpf(orbit.y, o.y, 1.0 - exp(-delta * 9.0)))
+		var cp := cam_pos
+		var cl := cam_look
+		if orbit.length() > 0.01:
+			cp = cpos + (cam_pos - cpos).rotated(Vector3.UP, orbit.x) + Vector3(0, orbit.y * 4.0, 0)
+			cp.y = maxf(cp.y, Shape.surface_height(cp.x, cp.z) + 0.6)
+			cl = cam_look.lerp(cpos + Vector3(0, 1.0, 0), clampf(orbit.length() * 1.2, 0.0, 1.0))
+		cam.global_position = cp
+		cam.look_at(cl)
 		cam.fov = 60.0 + minf(14.0, absf(car.speed) * 0.35)
 	if shake > 0.0:
 		cam.global_position += Vector3(randf() - 0.5, randf() - 0.5, 0) * shake * 0.3

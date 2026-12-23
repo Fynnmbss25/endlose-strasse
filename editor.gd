@@ -19,6 +19,7 @@ var preset := 0
 var stage: Node3D # dreht sich in der Vorschau
 var cam: Camera3D
 var spin := 0.0
+var tip: Label
 var dragging := false
 
 
@@ -145,7 +146,7 @@ func build(theme_root: Control) -> void:
 			dragging = ev.pressed
 		elif ev is InputEventMouseMotion and dragging:
 			spin += ev.relative.x * 0.012)
-	var tip := ui._label("Mit der Maus ziehen zum Drehen", 15, Color(1, 1, 1, 0.6))
+	tip = ui._label("Mit der Maus ziehen zum Drehen", 15, Color(1, 1, 1, 0.6))
 	tip.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	tip.position = Vector2(300, -48)
 	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE

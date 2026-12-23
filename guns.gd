@@ -188,9 +188,9 @@ func update(delta: float, active: bool) -> void:
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var lmb := test_fire or (captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	var rmb := test_aim or (captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
-	for pad in Input.get_connected_joypads():
-		lmb = lmb or Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT) > 0.5
-		rmb = rmb or Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_LEFT) > 0.5
+	if g.pad.active:
+		lmb = lmb or g.pad.trigger(true) > 0.4
+		rmb = rmb or g.pad.trigger(false) > 0.4
 	if not active:
 		_free = false
 	elif not lmb:
@@ -269,6 +269,7 @@ func _fire(d: Dictionary) -> void:
 	var spread: float = d.spread * lerpf(1.0, 0.3, aim) * (1.0 + minf(1.5, g.player.speed * 0.2))
 	g.audio.play(d.snd)
 	_flash_at(muz)
+	g.pad.rumble(0.35, 0.15 + d.kick * 12.0, 0.12)
 	kick = minf(1.0, kick + 0.6)
 	g.cam_pitch = minf(1.1, g.cam_pitch + d.kick * (0.6 if aim > 0.5 else 1.0))
 	g.cam_yaw += randf_range(-0.35, 0.35) * d.kick

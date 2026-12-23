@@ -59,12 +59,12 @@ const ICON_COLOR := {
 
 const LOOT := {
 	"fridge": [["water", 4], ["soda", 4], ["sandwich", 2], ["canned", 1], ["coffee", 2]],
-	"cabinet": [["canned", 3], ["choco", 2], ["medkit", 1], ["flashlight", 1], ["cash", 2], ["coffee", 1], ["jerky", 2], ["@gun", 1], ["@ammo", 2]],
-	"register": [["cash", 7], ["@ammo", 1], ["@gun", 0.6]],
-	"wreck": [["scrap", 4], ["tire", 1], ["jerry", 1], ["repair", 1], ["water", 1], ["cash", 1], ["@part", 2], ["@ammo", 1]],
+	"cabinet": [["canned", 3], ["choco", 2], ["medkit", 1], ["flashlight", 1], ["cash", 2], ["coffee", 1], ["jerky", 2], ["@gun", 2.5], ["@ammo", 2.5]],
+	"register": [["cash", 7], ["@ammo", 1.5], ["@gun", 1.8]],
+	"wreck": [["scrap", 4], ["tire", 1], ["jerry", 1], ["repair", 1], ["water", 1], ["cash", 1], ["@part", 2], ["@ammo", 1.3], ["@gun", 1.2]],
 	"trash": [["scrap", 2], ["choco", 1], ["soda", 1], ["cash", 1]],
-	"crate": [["scrap", 2], ["repair", 1], ["jerry", 2], ["canned", 2], ["water", 2], ["medkit", 1], ["@gun", 1.5], ["@ammo", 2], ["@part", 1]],
-	"workbench": [["repair", 2], ["scrap", 3], ["jerry", 1], ["tire", 1], ["flashlight", 1], ["@part", 4], ["@ammo", 1]],
+	"crate": [["scrap", 2], ["repair", 1], ["jerry", 2], ["canned", 2], ["water", 2], ["medkit", 1], ["@gun", 3.5], ["@ammo", 2.5], ["@part", 1]],
+	"workbench": [["repair", 2], ["scrap", 3], ["jerry", 1], ["tire", 1], ["flashlight", 1], ["@part", 4], ["@ammo", 1.3], ["@gun", 1.2]],
 	"vending": [["soda", 3], ["choco", 3], ["water", 1]],
 	"shelf": [["canned", 3], ["choco", 3], ["water", 2], ["jerky", 2], ["coffee", 2], ["soda", 2], ["medkit", 1], ["sandwich", 1]],
 }
@@ -75,7 +75,7 @@ const RARITY := {
 	"canned": 1, "sandwich": 1, "jerky": 1, "coffee": 1, "cash": 1,
 	"jerry": 2, "flashlight": 2, "medkit": 2,
 	"repair": 3, "tire": 3,
-	"@ammo": 1, "@gun": 3, "@part": 3,
+	"@ammo": 1, "@gun": 2, "@part": 3,
 }
 const RARITY_MUL := [1.0, 0.85, 0.6, 0.4]
 

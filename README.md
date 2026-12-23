@@ -24,6 +24,8 @@ Die Android-Version liegt im Ordner [android](android) als APK.
 - Radio mit 20 Liedern
 - Schwierigkeit steigt mit der Strecke, dazu ein Hardcore-Modus
 - Grafik- und Audio-Einstellungen
+- Controller-Unterstützung für Spiel und alle Menüs, mit änderbarer Belegung (Steuerung → Controller-Belegung)
+- G steigt in das nächste Fahrzeug ein und wieder aus
 
 ## Selbst bauen
 

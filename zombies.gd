@@ -493,6 +493,8 @@ func _bite(e: Array, dmg: float) -> void:
 
 # Dieser Spieler wurde getroffen
 func bitten(dmg: float) -> void:
+	if g.mods.calm:
+		return
 	if g.state not in ["play", "pause"]:
 		return
 	if g.mode == "car":
@@ -622,6 +624,8 @@ func _loot(z: Z) -> void:
 		it = Items.new_item("cash")
 	elif x < 0.55:
 		it = Items.new_item("@part")
+	elif x < 0.63:
+		it = Items.new_item("@gun")
 	if not it.is_empty():
 		g._net_drop(it, z.global_position + Vector3(0, 0.9, 0), Vector3(randf_range(-1, 1), 2.0, randf_range(-1, 1)))
 

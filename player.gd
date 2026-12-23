@@ -22,6 +22,7 @@ var armed := false # Waffe in der Hand: Figur schaut dorthin, wohin man zielt
 var _gesture := 0.0
 var _was_floor := true
 var _fall_v := 0.0
+var _top := 0.0 # höchster Punkt seit dem letzten Bodenkontakt
 
 
 func _ready() -> void:
@@ -58,6 +59,8 @@ func place_at(x: float, z: float, yaw: float) -> void:
 	velocity = Vector3.ZERO
 	model.rotation.y = yaw
 	_fall_v = 0.0
+	_top = global_position.y
+	_was_floor = true
 
 
 func gesture(name: String) -> void:
@@ -94,26 +97,40 @@ func step(delta: float, move: Dictionary, cam_yaw: float) -> void:
 		_fall_v = 0.0
 	elif is_on_floor():
 		if move.get("jump", false):
-			velocity.y = JUMP
+			velocity.y = JUMP * move.get("jump_mul", 1.0)
 	else:
 		velocity.y -= GRAVITY * delta * (0.45 if under > 0.5 else 1.0)
 		if under > 0.5:
 			velocity.y = maxf(velocity.y, -3.0) # das Wasser bremst den Sturz
 			_fall_v = 0.0
+		elif is_on_wall() and get_wall_normal().y > 0.15:
+			velocity.y = maxf(velocity.y, -6.0) # einen steilen Hang hinunterrutschen ist kein Sturz
+			_fall_v = maxf(_fall_v, -6.0)
 	_fall_v = minf(_fall_v, velocity.y)
+	var before_v := Vector3(velocity.x, _fall_v, velocity.z)
+	var y0 := global_position.y
 	move_and_slide()
+	_top = maxf(_top, y0)
+	# Eingeklemmt fällt man nicht: Tempo nur so weit, wie es wirklich abwärts ging
+	if velocity.y < -2.0 and y0 - global_position.y < -velocity.y * delta * 0.2:
+		velocity.y = -2.0
 	landing = 0.0
 	var on_floor := is_on_floor()
 	if on_floor and not _was_floor:
-		landing = -_fall_v
+		# nur der Teil gegen den Boden zählt: hangabwärts landet man weich
+		landing = maxf(0.0, -before_v.dot(get_floor_normal()))
+		landing = minf(landing, sqrt(2.0 * GRAVITY * maxf(0.0, _top - global_position.y)) + 1.0) # nie mehr, als die Höhe hergibt
 	if on_floor:
 		_fall_v = 0.0
+		_top = global_position.y
 	_was_floor = on_floor
 	# nie unter den Boden fallen
 	var g := Shape.ground_height(global_position.x, global_position.z)
 	if global_position.y < g - 1.5:
 		global_position.y = g + 0.1
 		velocity.y = 0.0
+		_fall_v = 0.0
+		_top = global_position.y
 	speed = Vector2(velocity.x, velocity.z).length()
 	step_event = false
 	if on_floor and speed > 0.5:
