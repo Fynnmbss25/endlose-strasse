@@ -23,6 +23,7 @@ uniform sampler2D lava_nor : hint_normal, filter_linear_mipmap_anisotropic, repe
 varying vec3 wts;
 varying vec3 wpos;
 varying vec3 zone; // x = Salzpfanne, y = rote Erde, z = Buschsteppe
+varying vec4 bio2; // x = Winterland, y = Sumpf, z = Küste
 varying vec4 bio; // x = Wald, y = Gebirge, z = Vulkanland, w = Schnee
 
 void vertex() {
@@ -30,6 +31,7 @@ void vertex() {
 	wpos = VERTEX;
 	zone = vec3(UV2.x, UV2.y, COLOR.a);
 	bio = CUSTOM0;
+	bio2 = CUSTOM1;
 }
 
 // Wabenmuster: Abstand zur nächsten Zellgrenze (für Risse)
@@ -98,8 +100,9 @@ void fragment() {
 	float wm = bio.y * keep;
 	float wv = bio.z * keep;
 	float sn = bio.w * (1.0 - cl * 0.75);
-	float bd = clamp(1.0 - bio.x - bio.y - bio.z, 0.0, 1.0); // Anteil Wüste
+	float bd = clamp(1.0 - bio.x - bio.y - bio.z - bio2.x - bio2.y - bio2.z, 0.0, 1.0); // Anteil Wüste
 	vec3 emit = vec3(0.0);
+	float wetness = 0.0;
 	vec3 n = texture(base_nor, uv).rgb;
 	if (rk > 0.004) { n = mix(n, texture(rock_nor, uv).rgb, rk); }
 	if (sd > 0.004) { n = mix(n, texture(sand_nor, uv * 0.8).rgb, sd); }
@@ -149,6 +152,33 @@ void fragment() {
 				emit = vec3(1.0, 0.32, 0.06) * lcrack * 2.6 * pulse;
 			}
 		}
+		if (bio2.x > 0.004) {
+			// Winterland: geschlossene Schneedecke, am Straßenrand schaut Schotter durch
+			float s = smoothstep(0.12, 0.55, bio2.x * (1.0 - rk * 0.55) + (nb - 0.5) * 0.35);
+			vec3 scol = two(snow_alb, uv * 0.6, uv2) * mix(vec3(0.66, 0.73, 0.86), vec3(0.78, 0.82, 0.91), patch);
+			col = mix(col, scol, s);
+			n = mix(n, mix(vec3(0.5, 0.5, 1.0), n, 0.3), s);
+		}
+		if (bio2.y > 0.004) {
+			// Sumpf: dunkler Schlamm mit Moos, zum Wasser hin nass
+			float ws = bio2.y * keep;
+			vec3 mud = two(fground_alb, uv, uv2) * vec3(0.27, 0.27, 0.19);
+			vec3 moss = two(forest_alb, uv * 0.9, uv2) * vec3(0.27, 0.44, 0.17);
+			col = mix(col, mix(mud, moss, patch * smoothstep(0.1, 0.7, wpos.y)), ws);
+			n = mix(n, texture(forest_nor, uv * 0.9).rgb, ws);
+			wetness = bio2.y * smoothstep(0.55, 0.05, wpos.y);
+		}
+		if (bio2.z > 0.004) {
+			// Küste: heller Sand, landeinwärts wächst Gras
+			vec3 beach = two(sand_alb, uv * 0.8, uv2);
+			beach = mix(vec3(dot(beach, vec3(0.33))), beach, 0.35) * vec3(1.22, 1.13, 0.96);
+			float grass = smoothstep(2.6, 4.2, wpos.y + (nb - 0.5) * 2.4);
+			beach = mix(beach, two(fground_alb, uv, uv2) * vec3(0.50, 0.82, 0.32), grass * 0.92);
+			col = mix(col, beach, bio2.z * keep);
+			n = mix(n, texture(sand_nor, uv * 0.8).rgb, bio2.z * keep);
+			wetness = max(wetness, bio2.z * smoothstep(0.35, 0.05, wpos.y));
+		}
+		col *= 1.0 - 0.45 * wetness;
 	}
 	ALBEDO = col;
 	EMISSION = emit;
@@ -156,5 +186,5 @@ void fragment() {
 	// feine Unebenheiten in der Ferne ausblenden, sonst flimmert der Boden
 	float dist = length(VERTEX);
 	NORMAL_MAP_DEPTH = 1.1 * (1.0 - smoothstep(25.0, 120.0, dist) * 0.8);
-	ROUGHNESS = 0.95;
+	ROUGHNESS = mix(0.95, 0.35, wetness);
 }

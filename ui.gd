@@ -333,7 +333,17 @@ func _audio_slider(box: VBoxContainer, title: String, value: float) -> HSlider:
 	s.max_value = 200.0 # über 100 % = lauter als normal
 	s.step = 5.0
 	s.value = value * 100.0
-	s.custom_minimum_size = Vector2(560, 28)
+	_style_slider(s)
+	pct.text = "%d %%" % roundi(s.value)
+	s.value_changed.connect(func(v: float):
+		pct.text = "%d %%" % roundi(v)
+		_apply_audio_sliders()
+		g.audio.play("ui"))
+	box.add_child(s)
+	return s
+
+
+func _style_slider(s: HSlider) -> void:
 	s.focus_mode = Control.FOCUS_NONE
 	s.custom_minimum_size = Vector2(0, 28)
 	var track := _sb(Color(1, 1, 1, 0.16), 4, 0)
@@ -359,13 +369,6 @@ func _audio_slider(box: VBoxContainer, title: String, value: float) -> HSlider:
 	s.add_theme_stylebox_override("slider", track)
 	s.add_theme_stylebox_override("grabber_area", fill)
 	s.add_theme_stylebox_override("grabber_area_highlight", fill)
-	pct.text = "%d %%" % roundi(s.value)
-	s.value_changed.connect(func(v: float):
-		pct.text = "%d %%" % roundi(v)
-		_apply_audio_sliders()
-		g.audio.play("ui"))
-	box.add_child(s)
-	return s
 
 
 func _apply_audio_sliders() -> void:
@@ -1937,7 +1940,7 @@ func _take_all(inv: Inventory) -> void:
 
 
 func _fill_jerry(it: Dictionary) -> void:
-	var liters := minf(Items.ITEMS.jerry.cap - it.fill, g.money / FUEL_PRICE)
+	var liters := minf(liter_sel, minf(Items.ITEMS.jerry.cap - it.fill, g.money / FUEL_PRICE))
 	it.fill = roundf((it.fill + liters) * 10.0) / 10.0
 	g.money = maxi(0, g.money - ceili(liters * FUEL_PRICE))
 	g.audio.play("pour")
@@ -1994,7 +1997,8 @@ func render() -> void:
 			if use != "":
 				bs.append(_small(use, func(): g.use_item(it)))
 			if it.type == "jerry" and g.near_car() and g.car.fuel > 0.1 and it.get("fill", 0.0) < Items.ITEMS.jerry.cap - 0.1:
-				bs.append(_small("Abzapfen", func(): g.siphon(it)))
+				if it.get("fill", 0.0) <= 0.0: # sonst steht der Knopf schon da
+					bs.append(_small("Umfüllen …", open_fuel))
 			if other != null:
 				bs.append(_small("→", _put.bind(it), not other.inv.full))
 			if g.mode == "foot":
@@ -2087,22 +2091,37 @@ func render() -> void:
 		if not near:
 			var w := _label("Das Auto steht zu weit weg. Fahr näher an die Zapfsäule.", 17, Color("#ffab9c"))
 			panel_body.add_child(w)
-		var full := affordable >= need - 0.05
-		var acts := HBoxContainer.new()
-		acts.add_theme_constant_override("separation", 10)
-		acts.add_child(_small("%s  ·  %.1f L für $%d" % ["Volltanken" if full else "Tanken, so weit das Geld reicht", affordable, ceili(affordable * FUEL_PRICE)], func(): _fill_car(1e9), near and affordable > 0.1))
-		acts.add_child(_small("Für $10 tanken", func(): _fill_car(10.0), near and need > 0.1 and g.money >= 1))
-		panel_body.add_child(acts)
 		var jerries := []
 		for it in bag.items:
 			if it.type == "jerry":
 				jerries.append(it)
+		var most := affordable if near else 0.0
+		for it in jerries:
+			most = maxf(most, minf(Items.ITEMS.jerry.cap - it.fill, g.money / FUEL_PRICE))
+		var texts := [] # [Knopf, Anfang der Beschriftung, höchstens so viele Liter]
+		var refresh := func() -> void:
+			for e in texts:
+				var l: float = maxf(0.0, minf(liter_sel, e[2]))
+				e[0].text = "%s  ·  %.1f L für $%d" % [e[1], l, ceili(l * FUEL_PRICE)]
+		if most > 0.1:
+			_liter_card("Wie viele Liter tanken?", most, refresh)
+		var full := affordable >= need - 0.05
+		var acts := HBoxContainer.new()
+		acts.add_theme_constant_override("separation", 10)
+		var tb := _small("", func(): _fill_car(liter_sel), near and affordable > 0.1)
+		texts.append([tb, "Tanken", affordable])
+		acts.add_child(tb)
+		acts.add_child(_small("%s  ·  %.1f L für $%d" % ["Volltanken" if full else "So weit das Geld reicht", affordable, ceili(affordable * FUEL_PRICE)], func(): _fill_car(1e9), near and affordable > 0.1))
+		panel_body.add_child(acts)
 		if not jerries.is_empty():
 			panel_body.add_child(_menu_gap())
 			panel_body.add_child(_section("Kanister im Rucksack"))
 			for it in jerries:
 				var nn := minf(Items.ITEMS.jerry.cap - it.fill, g.money / FUEL_PRICE)
-				panel_body.add_child(_row(it, [_small("Füllen  ·  %.1f L für $%d" % [nn, ceili(nn * FUEL_PRICE)], _fill_jerry.bind(it), nn > 0.1)]))
+				var jb := _small("", _fill_jerry.bind(it), nn > 0.1)
+				texts.append([jb, "Füllen", nn])
+				panel_body.add_child(_row(it, [jb]))
+		refresh.call()
 
 
 func _tank_card(car: Car) -> void:
@@ -2126,30 +2145,118 @@ func _tank_card(car: Car) -> void:
 	panel_body.add_child(tc)
 
 
+var liter_sel := 5.0 # gewählte Liter beim Umfüllen und Tanken (bleibt für das nächste Mal)
+
+
+# Literauswahl: Regler, feine und grobe Schritte. changed wird bei jeder Änderung gerufen.
+func _liter_card(title: String, top: float, changed: Callable) -> void:
+	top = maxf(1.0, ceilf(top))
+	liter_sel = clampf(liter_sel, 1.0, top)
+	var card := _card(16)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	card.add_child(v)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	var t := _label(title, 18, Color(1, 0.96, 0.9))
+	t.add_theme_font_override("font", _font(600))
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(t)
+	var num := _label("%d L" % roundi(liter_sel), 28, ROAD_YELLOW)
+	num.add_theme_font_override("font", _font(700))
+	h.add_child(num)
+	v.add_child(h)
+	var s := HSlider.new()
+	s.min_value = 1.0
+	s.max_value = top
+	s.step = 1.0
+	s.value = liter_sel
+	s.editable = top > 1.0
+	_style_slider(s)
+	v.add_child(s)
+	s.value_changed.connect(func(x: float):
+		liter_sel = x
+		num.text = "%d L" % roundi(x)
+		g.audio.play("ui")
+		changed.call())
+	var steps := HBoxContainer.new()
+	steps.alignment = BoxContainer.ALIGNMENT_CENTER
+	steps.add_theme_constant_override("separation", 8)
+	for d in [-5, -1, 1, 5]:
+		steps.add_child(_step_button(("+%d L" if d > 0 else "%d L") % d, func(): s.value += d))
+	steps.add_child(_step_button("Alles", func(): s.value = top))
+	v.add_child(steps)
+	panel_body.add_child(card)
+
+
+# Knopf, der das Fenster nicht neu aufbaut (sonst ginge der Regler verloren)
+func _step_button(text: String, cb: Callable) -> Button:
+	var b := _small(text, Callable())
+	for c in b.pressed.get_connections():
+		b.pressed.disconnect(c.callable)
+	b.pressed.connect(cb)
+	b.custom_minimum_size.x = 74
+	return b
+
+
 # Am Tankdeckel: Sprit in beide Richtungen umfüllen, Kanister aus Rucksack und Kofferraum
 func _render_fuel() -> void:
 	var car: Car = g.car
-	_window_head("Sprit umfüllen", "Zwischen Tank und Kanistern, in beide Richtungen")
+	_window_head("Sprit umfüllen", "Erst die Liter wählen, dann die Richtung")
 	_tank_card(car)
-	var any := false
 	var places := [["Kanister im Rucksack", g.backpack, false]]
 	if not g._trunk_busy():
 		places.append(["Kanister im Kofferraum", car.trunk, true])
+	var cans := [] # [Kanister, im Kofferraum?]
 	for pl in places:
-		var list: Array = pl[1].items.filter(func(it): return it.type == "jerry")
+		for it in pl[1].items:
+			if it.type == "jerry":
+				cans.append([it, pl[2]])
+	if cans.is_empty():
+		panel_body.add_child(_empty_note("Du brauchst einen Benzinkanister im Rucksack oder Kofferraum"))
+		return
+	var cap: float = Items.ITEMS.jerry.cap
+	var have := 0.0
+	var room := 0.0
+	for c in cans:
+		have += float(c[0].get("fill", 0.0))
+		room += cap - float(c[0].get("fill", 0.0))
+	var into := minf(have, car.tank - car.fuel) # so viel passt insgesamt in den Tank
+	var out := minf(room, car.fuel) # so viel passt insgesamt in die Kanister
+	var texts := [] # [Knopf, Anfang der Beschriftung, höchstens so viele Liter]
+	var refresh := func() -> void:
+		for e in texts:
+			e[0].text = "%s  ·  %.1f L" % [e[1], maxf(0.0, minf(liter_sel, e[2]))]
+	_liter_card("Wie viele Liter?", maxf(into, out), refresh)
+	var acts := HBoxContainer.new()
+	acts.alignment = BoxContainer.ALIGNMENT_CENTER
+	acts.add_theme_constant_override("separation", 10)
+	var b1 := _small("", func(): g.pour_many(cans, true, liter_sel), into > 0.05)
+	var b2 := _small("", func(): g.pour_many(cans, false, liter_sel), out > 0.05)
+	texts.append([b1, "In den Tank", into])
+	texts.append([b2, "Aus dem Tank", out])
+	acts.add_child(b1)
+	acts.add_child(b2)
+	panel_body.add_child(acts)
+	for pl in places:
+		var list := cans.filter(func(c): return c[1] == pl[2])
 		if list.is_empty():
 			continue
-		any = true
 		panel_body.add_child(_section(pl[0]))
-		for it in list:
+		for c in list:
+			var it: Dictionary = c[0]
 			var fill: float = it.get("fill", 0.0)
-			var into := minf(fill, car.tank - car.fuel)
-			var out := minf(Items.ITEMS.jerry.cap - fill, car.fuel)
-			panel_body.add_child(_row(it, [
-				_small("In den Tank  ·  %.1f L" % maxf(0.0, into), func(): g.pour_jerry(it, pl[2]), into > 0.05),
-				_small("Aus dem Tank  ·  %.1f L" % maxf(0.0, out), func(): g.siphon(it, pl[2]), out > 0.05)]))
-	if not any:
-		panel_body.add_child(_empty_note("Du brauchst einen Benzinkanister im Rucksack oder Kofferraum"))
+			if cans.size() == 1:
+				panel_body.add_child(_row(it, []))
+				continue
+			var i1 := minf(fill, car.tank - car.fuel)
+			var o1 := minf(cap - fill, car.fuel)
+			var r1 := _small("", func(): g.pour_jerry(it, pl[2], liter_sel), i1 > 0.05)
+			var r2 := _small("", func(): g.siphon(it, pl[2], liter_sel), o1 > 0.05)
+			texts.append([r1, "In den Tank", i1])
+			texts.append([r2, "Aus dem Tank", o1])
+			panel_body.add_child(_row(it, [r1, r2]))
+	refresh.call()
 
 
 # Laden: Altmetall, Waffen und Autoteile zu Geld machen
@@ -2418,10 +2525,10 @@ func _sell() -> void:
 	show_hint("%d × Altmetall für $%d verkauft" % [scrap.size(), scrap.size() * Items.ITEMS.scrap.sell])
 
 
-func _fill_car(budget: float) -> void:
+func _fill_car(want: float) -> void:
 	var car: Car = g.car
 	var need := maxf(0.0, car.tank - car.fuel)
-	var liters := minf(need, minf(budget, g.money) / FUEL_PRICE)
+	var liters := minf(minf(need, want), g.money / FUEL_PRICE)
 	car.fuel += liters
 	g.net.send_vehicle(car, false, false)
 	g.money = maxi(0, g.money - ceili(liters * FUEL_PRICE))

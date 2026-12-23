@@ -71,6 +71,18 @@ const TYPES := {
 		"v_road": 28.0, "v_off": 17.0, "grip_off": 1.55, "tank": 40.0, "trunk": 56, "eco": 1.15,
 		"wheel_r": 0.36, "cab": [0.86, -0.04],
 		"desc": "Langsam, viel Laderaum und eine Riesentüte auf dem Dach", "price": 540},
+	"taxi": {"name": "Taxi", "model": "auto_taxi", "w": 0.90, "h": 1.62, "len": 4.6, "mass": 1480.0, "force": 4700.0,
+		"v_road": 36.0, "v_off": 19.0, "grip_off": 1.6, "tank": 38.0, "trunk": 26, "eco": 0.65,
+		"wheel_r": 0.36, "cab": [0.42, -0.06],
+		"desc": "Für lange Strecken gebaut: großer Tank, wenig Durst", "price": 440},
+	"limo": {"name": "Stretch-Limousine", "model": "auto_limo", "w": 0.92, "h": 1.55, "len": 6.0, "mass": 2300.0, "force": 6800.0,
+		"v_road": 38.0, "damp": 0.06, "v_off": 14.0, "grip_off": 1.45, "tank": 50.0, "trunk": 48, "eco": 1.35,
+		"wheel_r": 0.36, "cab": [0.62, -0.03], "wz": 2.03, "door": 0.95,
+		"desc": "Sechs Meter Luxus mit Bar, im Gelände hoffnungslos", "price": 890},
+	"feuerwehr": {"name": "Feuerwehr", "model": "auto_feuerwehr", "w": 1.06, "h": 2.45, "len": 6.4, "mass": 4200.0, "force": 11500.0,
+		"v_road": 34.0, "damp": 0.05, "v_off": 21.0, "grip_off": 1.8, "tank": 70.0, "trunk": 80, "eco": 1.7,
+		"wheel_r": 0.42, "cab": [0.92, -0.01], "wz": 1.914, "door": 1.9,
+		"desc": "Bullig, viel Platz und Blaulicht (geht mit dem Licht an)", "price": 1150},
 	"bus": {"name": "Reisebus", "model": "auto_bus", "w": 1.25, "h": 2.92, "len": 10.3, "mass": 7000.0, "force": 15000.0,
 		"v_road": 29.0, "damp": 0.03, "v_off": 14.0, "grip_off": 1.6, "tank": 90.0, "trunk": 120, "eco": 2.2,
 		"wheel_r": 0.48, "cab": [0.95, 0.0], "wz": 3.016, "door": 4.0, "rare": true,
@@ -86,7 +98,7 @@ const TYPES := {
 }
 
 # Fundchancen: Flugzeug 1 %, Bus 10 %, Lamborghini 0,5 %; der Rest verteilt sich auf die übrigen Autos
-const COMMON := ["sedan", "sedan", "suv", "suv", "pickup", "pickup", "van", "coupe", "mini", "mini", "kombi", "kombi", "cabrio", "muscle", "polizei", "buggy", "monster", "rettung", "eiswagen"]
+const COMMON := ["sedan", "sedan", "suv", "suv", "pickup", "pickup", "van", "coupe", "mini", "mini", "kombi", "kombi", "cabrio", "muscle", "polizei", "buggy", "monster", "rettung", "eiswagen", "taxi", "limo", "feuerwehr"]
 const P_PLANE := 0.01
 const P_BUS := 0.10
 const P_LAMBO := 0.005
@@ -116,6 +128,8 @@ static func list_price(t: String, mult: float) -> int:
 	return clampi(p, TYPES[t].range[0], TYPES[t].range[1]) if TYPES[t].has("range") else p
 
 var fly := false # Flugzeug
+var water := 0.0 # wie tief die Räder im Wasser stehen
+var flooded := false # Motor abgesoffen
 var height := 0.0 # Höhe über dem Boden (nur Flugzeug)
 var heavy := 1.0 # schwere Fahrzeuge: stärkere Bremsen und Federn
 var hold := [] # Flug angehalten (Pause): [Tempo, Drehtempo]
@@ -685,7 +699,8 @@ const PAINT_NAMES := ["Rot", "Orange", "Gelb", "Grün", "Türkis", "Blau", "Nach
 # Farbe ab Werk
 const STOCK := {"coupe": Color("#bf571f"), "sedan": Color("#7d9a86"), "suv": Color("#8f9f6a"), "pickup": Color("#7f3f2c"), "van": Color("#c98a3c"),
 	"mini": Color("#6f9fb0"), "kombi": Color("#3f6656"), "cabrio": Color("#d9c9a4"), "muscle": Color("#1c1d21"), "polizei": Color("#20242b"), "buggy": Color("#cf5a22"),
-	"monster": Color("#25489a"), "rettung": Color("#e6e2d8"), "eiswagen": Color("#dd8fa6"), "bus": Color("#2b7480"), "lambo": Color("#e2a80c"), "flugzeug": Color("#b5332a")}
+	"monster": Color("#25489a"), "rettung": Color("#e6e2d8"), "eiswagen": Color("#dd8fa6"), "bus": Color("#2b7480"), "lambo": Color("#e2a80c"), "flugzeug": Color("#b5332a"),
+	"taxi": Color("#e3b112"), "limo": Color("#15161a"), "feuerwehr": Color("#b3201a")}
 var paint := -1
 
 
@@ -940,7 +955,11 @@ func drive(input: Dictionary, delta: float) -> void:
 	_steer = move_toward(_steer, input.get("steer", 0.0) * limit, delta * 2.4)
 	steering = _steer
 
-	var run := running
+	# Wasser: bremst stark, zu tief säuft der Motor ab
+	var gp := global_position
+	water = clampf(Shape.WATER_Y - gp.y - GROUND_Y, 0.0, 3.0) if gp.y < Shape.WATER_Y - GROUND_Y and Shape.wet(gp.x, gp.z) >= Shape.WATER_W else 0.0
+	flooded = water > (0.75 if not flooded else 0.6) + float(spec.get("lift", 0.0)) + float(spec.wheel_r) * 0.3
+	var run := running and not flooded
 	var thr: float = input.get("throttle", 0.0) if run else 0.0
 	throttle_in = thr
 	var brk: float = input.get("brake", 0.0)
@@ -961,7 +980,7 @@ func drive(input: Dictionary, delta: float) -> void:
 	var force := 0.0
 	var brake_f := 0.0
 	if fly:
-		height = global_position.y + GROUND_Y - Shape.ground_height(global_position.x, global_position.z)
+		height = global_position.y + GROUND_Y - Shape.surface_height(global_position.x, global_position.z)
 		_fly(input, delta)
 	braking = false
 	if thr > 0.0:
@@ -999,6 +1018,9 @@ func drive(input: Dictionary, delta: float) -> void:
 	var drag := v * v.length() * 0.45
 	if not on_road and not airborne:
 		drag += v * (45.0 if fly else 180.0 * heavy)
+	if water > 0.0:
+		drag += v * mass * minf(water, 1.6) * 0.95
+		angular_velocity *= 1.0 - minf(1.0, water * 1.5 * delta)
 	apply_central_force(-drag)
 	var side := linear_velocity.dot(global_transform.basis.x)
 	slip = clampf(absf(side) / 6.0, 0.0, 1.0)

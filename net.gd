@@ -4,7 +4,7 @@ extends Node
 # mit seinem PC (ENet, UDP). Der Gastgeber entscheidet bei allem, was es nur einmal gibt
 # (Beute, Fahrersitz, Kofferraum). Fahrzeuge berechnet immer der PC des Fahrers.
 
-const VERSION := 6 # bei Änderungen am Netzwerk-Ablauf erhöhen
+const VERSION := 7 # bei Änderungen am Netzwerk-Ablauf erhöhen
 const PORT := 27515
 const FIND_PORT := 27516
 const MAX_PLAYERS := 4

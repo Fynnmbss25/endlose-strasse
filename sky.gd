@@ -154,7 +154,7 @@ func update(hours: float, cam_pos: Vector3) -> void:
 	sky_mat.set_shader_parameter("cloud_shade", Color(0.62, 0.64, 0.7).lerp(Color(0.55, 0.38, 0.42), twilight))
 	# Weltrand in Sandfarbe ausblenden (passt zum Fuß der Berge), nicht in weißen Dunst
 	var light := 0.12 + 0.88 * maxf(day, twilight * 0.7)
-	env.fog_light_color = Color("#c39a76").lerp(Color("#c47a5a"), twilight * 0.6).lerp(NIGHT_HOR, night * 0.5) * light
+	env.fog_light_color = _base_fog.lerp(Color("#c47a5a"), twilight * 0.6).lerp(NIGHT_HOR, night * 0.5) * light
 	# Unter dem Horizont zeigt der Himmel dieselbe Sandfarbe: der Boden läuft nahtlos aus
 	sky_mat.set_shader_parameter("below_color", env.fog_light_color)
 	# Umgebungslicht: warmes Streulicht vom Sand statt blauem Himmelslicht
@@ -177,6 +177,22 @@ func update(hours: float, cam_pos: Vector3) -> void:
 		sun.light_energy = day * 2.0
 		sun.light_color = Color("#fff1dc").lerp(Color("#ff9a5a"), twilight * 0.8)
 	sun.shadow_enabled = shadows_on and sun.light_energy > 0.02
+
+
+# Farbe und Dichte des Dunstes je Landschaft (0 = Sand wie in der Wüste)
+var _base_fog := Color("#c39a76")
+
+
+func set_biome(w: PackedFloat32Array) -> void:
+	var sn: float = w[Shape.B_SNOW]
+	var sw: float = w[Shape.B_SWAMP]
+	var co: float = w[Shape.B_COAST]
+	env.fog_depth_begin = 250.0 - 190.0 * sw - 130.0 * sn
+	env.fog_depth_end = 340.0 - 40.0 * sw
+	var c := Color("#c39a76").lerp(Color("#cdd6df"), sn).lerp(Color("#8d9a7c"), sw).lerp(Color("#b9d0da"), co)
+	if not c.is_equal_approx(_base_fog):
+		_base_fog = c
+		_last_hours = -99.0
 
 
 func force_update() -> void:

@@ -14,7 +14,8 @@ Die Android-Version liegt im Ordner [android](android) als APK.
 - Endlose, zufällig erzeugte Straße mit Wüste, Nadelwald, Gebirge und Vulkanland, Tag-Nacht-Wechsel
 - Überleben: Gesundheit, Essen, Wasser, Energie
 - Viele Orte: Tankstellen, Diner, Motels, Läden, Autohändler und mehr
-- 15 fahrbare Autos mit eigenem Innenraum, dazu ein Reisebus und ein Flugzeug zum Selberfliegen; Ego-Perspektive, Lackfarben und Upgrades
+- 18 fahrbare Autos mit eigenem Innenraum (auch Taxi, Stretch-Limousine und Feuerwehr), dazu ein Reisebus und ein Flugzeug zum Selberfliegen; Ego-Perspektive, Lackfarben und Upgrades
+- Winterland, Sumpf und Küste mit eigenen Bauwerken; im Wasser kann man schwimmen, Autos saufen ab
 - Autohändler mit wechselndem Angebot, mit viel Glück steht dort sogar ein Lamborghini, ein Bus oder ein Flugzeug
 - Figur frei gestalten
 - Zehn Waffen vom Baseballschläger bis zum Raketenwerfer, zu finden oder an der Kasse zu kaufen

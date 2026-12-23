@@ -31,6 +31,8 @@ static func scene(name: String) -> PackedScene:
 		if p == "":
 			return null
 		_scenes[name] = load(p)
+		if name.begins_with("nat_"):
+			Natur.dress(name, _scenes[name])
 	return _scenes[name]
 
 

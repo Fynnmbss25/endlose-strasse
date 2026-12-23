@@ -7,6 +7,7 @@ var g
 var menu: Control
 var look := Look.DEFAULT.duplicate() # eigenes Aussehen
 var start_type := "coupe" # Auto für neue Fahrten
+var seen := "" # gerade angesehenes Fahrzeug (auch solche, die kein Startauto sein können)
 var paint := -1 # gewählter Lack (-1 = Original)
 var tab := 0
 var box_figure: VBoxContainer
@@ -73,9 +74,12 @@ func build(theme_root: Control) -> void:
 	box_car = VBoxContainer.new()
 	box_car.add_theme_constant_override("separation", 3)
 	box.add_child(box_car)
-	_row(box_car, "Auto für neue Fahrten", func(): return Car.TYPES[start_type].name, Callable(), func(d):
-		var k := Car.start_types()
-		start_type = k[posmod(k.find(start_type) + d, k.size())])
+	_row(box_car, "Fahrzeug", func(): return Car.TYPES[seen].name, Callable(), func(d):
+		var k := _all_types()
+		seen = k[posmod(k.find(seen) + d, k.size())]
+		if seen in Car.start_types():
+			start_type = seen)
+	rows[-1][0].custom_minimum_size.x = 200
 	_row(box_car, "Lack", func(): return "Original" if paint < 0 else Car.PAINT_NAMES[paint],
 		func(): return Color(0, 0, 0, 0) if paint < 0 else Car.PAINTS[paint], func(d):
 			paint = posmod(paint + 1 + d, Car.PAINTS.size() + 1) - 1
@@ -153,7 +157,16 @@ func build(theme_root: Control) -> void:
 			g.net.send_look())
 
 
+# Alle Fahrzeuge: erst die Startautos, dann die, die man nur findet oder kauft (nach Preis)
+func _all_types() -> Array:
+	var k := Car.TYPES.keys()
+	var ok := Car.start_types()
+	k.sort_custom(func(a, b): return Car.TYPES[a].price + (0 if a in ok else 100000) < Car.TYPES[b].price + (0 if b in ok else 100000))
+	return k
+
+
 func open(from: Control) -> void:
+	seen = start_type
 	ui.open_sub(menu, from)
 	_show_tab(tab)
 
@@ -204,6 +217,7 @@ func _random() -> void:
 		look = Look.random()
 	else:
 		start_type = Car.start_types().pick_random()
+		seen = start_type
 		paint = randi() % Car.PAINTS.size()
 		g.paint_my_car(paint)
 	_changed()
@@ -224,8 +238,17 @@ func _changed() -> void:
 		r[0].text = r[2].call()
 		if r[3].is_valid():
 			r[1].bg_color = r[3].call()
-	var s: Dictionary = Car.TYPES[start_type]
-	car_info.text = "%s. Tank %d l, Kofferraum %d kg, bis %d km/h auf der Straße und %d km/h im Gelände.\n\nMit diesem Auto beginnt jede neue Fahrt. Unterwegs wechselst du Autos beim Händler oder steigst in gefundene ein. Der neue Lack gilt sofort auch für dein jetziges Auto." % [s.desc, int(s.tank), int(s.trunk), roundi(s.v_road * 3.6), roundi(s.v_off * 3.6)]
+	if seen == "":
+		seen = start_type
+	var s: Dictionary = Car.TYPES[seen]
+	var locked := not seen in Car.start_types()
+	var how := "Mit diesem Auto beginnt jede neue Fahrt. Unterwegs wechselst du Autos beim Händler oder steigst in gefundene ein. Der neue Lack gilt sofort auch für dein jetziges Auto."
+	if locked:
+		var odds: String = {"flugzeug": "Es ist sehr selten: Nur etwa jedes hundertste Fundfahrzeug ist eins. ", "lambo": "Er ist extrem selten. ", "bus": "Etwa jedes zehnte Fundfahrzeug ist einer. "}.get(seen, "")
+		var cost: String = "$%d bis $%d" % [s.range[0], s.range[1]] if s.has("range") and s.range[0] != s.range[1] else ("$%d" % s.price if s.has("range") else "etwa $%d" % s.price)
+		how = "KEIN STARTAUTO: Dieses Fahrzeug musst du unterwegs finden oder beim Händler kaufen (%s). %s\n\nDeine neue Fahrt beginnt weiter mit: %s." % [cost, odds, Car.TYPES[start_type].name]
+	car_info.add_theme_color_override("font_color", Color("#ffc07a") if locked else Color(1, 0.9, 0.75, 0.85))
+	car_info.text = "%s. Tank %d l, Kofferraum %d kg, bis %d km/h auf der Straße und %d km/h im Gelände.\n\n" % [s.desc, int(s.tank), int(s.trunk), roundi(s.v_road * 3.6), roundi(s.v_off * 3.6)] + how
 	if stage.has_meta("shown"):
 		stage.get_meta("shown").queue_free()
 	var n: Node3D
@@ -241,11 +264,12 @@ func _changed() -> void:
 		cam.look_at_from_position(cam.position, Vector3(0, 0.95, 0))
 	else:
 		n = Models.raw(s.model)
-		Car.paint_model(n, start_type, paint)
+		Car.paint_model(n, seen, paint)
 		stage.add_child(n)
-		disc.scale = Vector3(3.0, 1, 3.0)
+		var big := maxf(1.0, float(s.len) / 5.2)
+		disc.scale = Vector3(3.0 * big, 1, 3.0 * big)
 		cam.fov = 34.0
-		cam.look_at_from_position(Vector3(0, 2.8, 11.0), Vector3(0, 0.75, 0))
+		cam.look_at_from_position(Vector3(0, 2.8, 11.0) * big, Vector3(0, 0.75 * big, 0))
 	stage.set_meta("shown", n)
 
 

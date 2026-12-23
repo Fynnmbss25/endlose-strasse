@@ -229,7 +229,7 @@ func _terrain_job(k: Vector2i) -> Dictionary:
 		"k": k, "n": n, "m": m, "x0": k.x * CHUNK, "z0": k.y * CHUNK, "hs": hs,
 		"stage": 0, "row": 0, "root": null,
 		"verts": PackedVector3Array(), "norms": PackedVector3Array(), "tans": PackedFloat32Array(),
-		"cols": PackedColorArray(), "uvs": PackedVector2Array(), "uv2s": PackedVector2Array(), "bio": PackedFloat32Array(),
+		"cols": PackedColorArray(), "uvs": PackedVector2Array(), "uv2s": PackedVector2Array(), "bio": PackedFloat32Array(), "bio2": PackedFloat32Array(),
 		"patches": Shape._noise("patch", 1.0 / 45.0, 3), "sandn": Shape._noise("sand", 1.0 / 70.0, 2),
 	}
 
@@ -262,6 +262,7 @@ func _job_step(jb: Dictionary) -> bool:
 			var uvs: PackedVector2Array = jb.uvs
 			var uv2s: PackedVector2Array = jb.uv2s
 			var bio: PackedFloat32Array = jb.bio
+			var bio2: PackedFloat32Array = jb.bio2
 			var z := z0 + j * RES
 			var ry := Shape.road_y(z)
 			for i in n:
@@ -283,11 +284,12 @@ func _job_step(jb: Dictionary) -> bool:
 				rocky *= (1.0 - 0.85 * zw[Shape.Z_DUNE]) * (1.0 - 0.9 * zw[Shape.Z_SALT])
 				rocky *= 1.0 - 0.85 * (1.0 - bw[Shape.B_DESERT]) # Wald, Berg und Lava haben eigenen Boden
 				rocky = maxf(rocky, 1.0 - clampf((d_road - Shape.ROAD_HALF - 1.5) / 3.0, 0.0, 1.0)) # Bankett
-				rocky = maxf(rocky, minf(1.0, Shape.site_influence(x, z) * 1.3)) # Plätze vor Häusern
+				rocky = maxf(rocky, minf(1.0, Shape.site_influence(x, z) * 1.3) * (1.0 - 0.75 * (bw[Shape.B_SNOW] + bw[Shape.B_COAST]))) # Plätze vor Häusern
 				var sand := clampf((sandn.get_noise_2d(x, z) * 1.5 + 0.05) * 2.5, 0.0, 1.0)
 				sand = lerpf(sand, 1.0, zw[Shape.Z_DUNE] * 0.95) * (1.0 - zw[Shape.Z_SALT]) * (1.0 - rocky) * bw[Shape.B_DESERT]
 				uv2s.append(Vector2(zw[Shape.Z_SALT], zw[Shape.Z_RED]))
-				var cliff := clampf((h - ry - 6.0) / 7.0, 0.0, 1.0)
+				var soft := bw[Shape.B_SNOW] + bw[Shape.B_SWAMP] + bw[Shape.B_COAST] # dort sind auch höhere Hügel kein Fels
+				var cliff := clampf((h - ry - 6.0) / 7.0, 0.0, 1.0) * (1.0 - soft)
 				cliff = maxf(cliff, clampf((1.0 - nrm.y - 0.25) * 4.0, 0.0, 1.0))
 				verts.append(Vector3(x, h, z))
 				norms.append(nrm)
@@ -297,6 +299,7 @@ func _job_step(jb: Dictionary) -> bool:
 				# Biome für den Boden-Shader: Wald, Berg, Lava, Schnee (hoch oben im Gebirge, nicht an steilen Wänden)
 				var snow := bw[Shape.B_MOUNT] * clampf((h - ry - 45.0) / 30.0, 0.0, 1.0)
 				bio.append_array([bw[Shape.B_FOREST], bw[Shape.B_MOUNT], bw[Shape.B_VOLC], snow])
+				bio2.append_array([bw[Shape.B_SNOW], bw[Shape.B_SWAMP], bw[Shape.B_COAST], 0.0])
 			jb.verts = verts
 			jb.norms = norms
 			jb.tans = tans
@@ -304,6 +307,7 @@ func _job_step(jb: Dictionary) -> bool:
 			jb.uvs = uvs
 			jb.uv2s = uv2s
 			jb.bio = bio
+			jb.bio2 = bio2
 			jb.row = j + 1
 			if jb.row >= n:
 				jb.stage = 2
@@ -317,14 +321,18 @@ func _job_step(jb: Dictionary) -> bool:
 			arr[Mesh.ARRAY_TEX_UV] = jb.uvs
 			arr[Mesh.ARRAY_TEX_UV2] = jb.uv2s
 			arr[Mesh.ARRAY_CUSTOM0] = jb.bio
+			arr[Mesh.ARRAY_CUSTOM1] = jb.bio2
 			arr[Mesh.ARRAY_INDEX] = _tri_idx
 			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 			var root := Node3D.new()
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh
 			mi.material_override = terrain_mat
 			root.add_child(mi)
+			var water := Natur.water_mesh(hs, n, m, x0, z0, RES)
+			if water:
+				root.add_child(water)
 			# Boden-Kollision als Höhenraster: viel schneller gebaut als ein Dreiecksnetz
 			# (ein Raster-Feld ist 1 Einheit groß, daher alles mit RES skaliert und Höhen durch RES geteilt)
 			var body := StaticBody3D.new()
@@ -504,6 +512,8 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 			mm.mesh = Models.tinted_mesh(v[0], Color(0.3, 0.28, 0.27)) # schwarzes Lavagestein
 		elif parts[0] == "dead_quiver_trunk" and Shape.biome_weights(ox + CHUNK * 0.5, oz + CHUNK * 0.5)[Shape.B_VOLC] > 0.5:
 			mm.mesh = Models.tinted_mesh(v[0], Color(0.25, 0.22, 0.2)) # verkohlte Stämme
+		elif parts[0] in ["boulder_01", "rock_07", "rock_09"] and Shape.biome_weights(ox + CHUNK * 0.5, oz + CHUNK * 0.5)[Shape.B_SNOW] > 0.5:
+			mm.mesh = Models.tinted_mesh(v[0], Color(1.7, 1.85, 2.1)) # vereiste Felsen
 		mm.instance_count = list.size()
 		for i in list.size():
 			mm.set_instance_transform(i, list[i])
@@ -830,6 +840,73 @@ func _scatter_biomes(root: Node3D, r: RandomNumberGenerator, ox: float, oz: floa
 			root.add_child(steam(Vector3(p.x, Shape.ground_height(p.x, p.y), p.y), 0.8 + r.randf() * 0.8))
 		for p in pick.call(n.call(0.6, wv), Shape.ROAD_HALF + 25, Shape.B_VOLC):
 			root.add_child(_lava_pool(p, 2.5 + r.randf() * 3.0))
+	var wi: float = bw[Shape.B_SNOW]
+	if wi > 0.02:
+		for p in pick.call(n.call(17, wi), Shape.ROAD_HALF + 7.5, Shape.B_SNOW):
+			tree.call(p, 0.7 + r.randf() * 0.5)
+		for p in pick.call(n.call(4, wi), Shape.ROAD_HALF + 6, Shape.B_SNOW):
+			var s := 0.6 + r.randf() * 1.3
+			add.call("boulder_01", p, s, Models.aabb("boulder_01").size.y * 0.35, 0.0)
+			collide.call(p, Models.aabb("boulder_01").size.x * s * 0.35, Models.aabb("boulder_01").size.y * s)
+		for p in pick.call(n.call(5, wi), Shape.ROAD_HALF + 3, Shape.B_SNOW):
+			var nm := "rock_07" if r.randf() < 0.5 else "rock_09"
+			add.call(nm, p, (0.3 + r.randf() * 0.7) / maxf(0.05, Models.aabb(nm).size.y), 0.1, 160.0)
+		for p in pick.call(n.call(1.5, wi), Shape.ROAD_HALF + 7, Shape.B_SNOW):
+			add.call("dead_tree_trunk", p, 0.9 + r.randf() * 0.4, 0.12, 0.0)
+	var ws: float = bw[Shape.B_SWAMP]
+	if ws > 0.02:
+		for p in pick.call(n.call(15, ws), Shape.ROAD_HALF + 7, Shape.B_SWAMP):
+			if Shape.ground_height(p.x, p.y) < -1.1:
+				continue
+			var nm: String = ["nat_sumpfbaum_a", "nat_sumpfbaum_b", "nat_sumpfbaum_c"][r.randi() % 3]
+			var s := 0.8 + r.randf() * 0.45
+			add.call(nm, p, s, 0.1, 0.0)
+			var at: Array = last.call(nm)
+			brk.call("tree", p, 0.45 * s, Models.aabb(nm).size.y * s, collide.call(p, 0.45 * s, 4.0), at[0], at[1])
+		for p in pick.call(n.call(110, ws), Shape.ROAD_HALF + 3, Shape.B_SWAMP):
+			var h := Shape.ground_height(p.x, p.y)
+			if h > -0.6 and h < 0.45:
+				add.call("nat_schilf", p, 0.8 + r.randf() * 0.6, 0.05, 130.0)
+			elif h <= -0.6 and r.randf() < 0.35:
+				var s := 0.9 + r.randf() * 0.7
+				add.call("nat_seerosen", p, s, h / s - 0.02, 110.0) # schwimmen oben
+			elif h >= 0.45 and r.randf() < 0.55:
+				add.call("fern_02", p, 1.1 + r.randf() * 0.9, 0.02, 95.0)
+		for p in pick.call(n.call(45, ws), Shape.ROAD_HALF + 2.5, Shape.B_SWAMP):
+			if Shape.ground_height(p.x, p.y) > 0.25:
+				add.call("grass_medium_01", p, 0.8 + r.randf() * 0.6, 0.02, 80.0)
+		for p in pick.call(n.call(2, ws), Shape.ROAD_HALF + 7, Shape.B_SWAMP):
+			add.call("dead_tree_trunk_02", p, 0.9 + r.randf() * 0.4, 0.1, 0.0)
+		for p in pick.call(n.call(1.4, ws), Shape.ROAD_HALF + 12, Shape.B_SWAMP):
+			var h := Shape.ground_height(p.x, p.y)
+			if h > -0.5 and h < 0.3:
+				add.call("nat_krokodil", p, 0.8 + r.randf() * 0.4, 0.0 if h > -0.15 else h + 0.2, 180.0)
+	var wc: float = bw[Shape.B_COAST]
+	if wc > 0.02:
+		for p in pick.call(n.call(9, wc), Shape.ROAD_HALF + 5.5, Shape.B_COAST):
+			if Shape.ground_height(p.x, p.y) < 0.8:
+				continue
+			var nm: String = ["nat_palme_a", "nat_palme_b", "nat_palme_c"][r.randi() % 3]
+			var s := 0.85 + r.randf() * 0.35
+			add.call(nm, p, s, 0.0, 0.0)
+			var at: Array = last.call(nm)
+			brk.call("trunk", p, 0.25 * s, Models.aabb(nm).size.y * s, null, at[0], at[1])
+		for p in pick.call(n.call(70, wc), Shape.ROAD_HALF + 2.5, Shape.B_COAST):
+			if Shape.road_x(p.y) < p.x or Shape.dist_to_road(p.x, p.y) < 12.0:
+				add.call("grass_medium_02", p, 0.8 + r.randf() * 0.7, 0.02, 80.0)
+		for p in pick.call(n.call(8, wc), Shape.ROAD_HALF + 5, Shape.B_COAST):
+			if Shape.road_x(p.y) < p.x:
+				add.call("shrub_02", p, 0.8 + r.randf() * 0.7, 0.03, 150.0)
+		for p in pick.call(n.call(5, wc), Shape.ROAD_HALF + 12, Shape.B_COAST):
+			var h := Shape.ground_height(p.x, p.y)
+			if h > -2.5 and (h < 0.6 or Shape.road_x(p.y) < p.x):
+				var s := 0.5 + r.randf() * 1.3
+				add.call("boulder_01", p, s, Models.aabb("boulder_01").size.y * 0.3, 0.0)
+				collide.call(p, Models.aabb("boulder_01").size.x * s * 0.35, Models.aabb("boulder_01").size.y * s)
+		for p in pick.call(n.call(1.6, wc), Shape.ROAD_HALF + 14, Shape.B_COAST):
+			var h := Shape.ground_height(p.x, p.y)
+			if h > 0.1 and h < 1.6:
+				add.call("dead_tree_trunk_02", p, 0.7 + r.randf() * 0.3, 0.08, 0.0) # Treibholz
 	for v in trees:
 		var list: Array = trees[v]
 		var group := []
@@ -837,7 +914,7 @@ func _scatter_biomes(root: Node3D, r: RandomNumberGenerator, ox: float, oz: floa
 		for kind in 3:
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = Trees.shadow_mesh(v) if kind == 2 else Trees.fir(v, kind)[0]
+			mm.mesh = Trees.shadow_mesh(v) if kind == 2 else (Natur.snowy(Trees.fir(v, kind)[0]) if bw[Shape.B_SNOW] > 0.5 else Trees.fir(v, kind)[0])
 			mm.instance_count = list.size()
 			for i in list.size():
 				mm.set_instance_transform(i, list[i])

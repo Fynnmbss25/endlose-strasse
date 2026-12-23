@@ -40,7 +40,11 @@ const SIZES := {
 	"pumpjack": [8, 6], "drivein": [15, 12], "saloon": [8, 7], "busstop": [8, 7], "dealer": [15, 18],
 	"cabin": [9, 9], "sawmill": [14, 14], "ranger": [11, 12], "lodge": [12, 11], "lookout": [10, 9],
 	"geo": [17, 17], "observatory": [11, 11], "springs": [12, 11],
+	"station": [15, 14], "iglu": [13, 12], "skihuette": [16, 14], "eisfischer": [12, 11],
+	"stelzen": [11, 10], "bootsverleih": [12, 11], "tempel": [14, 13], "anleger": [10, 9],
+	"leuchtturm": [13, 12], "strandbar": [13, 12], "pier": [11, 10], "schiffswrack": [11, 16], "strandhaus": [11, 10],
 }
+const SEASIDE := ["pier", "schiffswrack", "strandbar", "leuchtturm"] # stehen immer auf der Meerseite
 
 # [Wahrscheinlichkeit für einen Ort im Abschnitt, Gewichte der Gebäudearten]
 const REGIONS := {
@@ -54,6 +58,9 @@ const REGIONS := {
 const BIOME_SITES := {
 	B_FOREST: [0.85, [["cabin", 22], ["sawmill", 12], ["ranger", 10], ["gas", 12], ["house", 8], ["camp", 9], ["wreck", 7], ["rest", 7], ["diner", 4], ["motel", 4], ["garage", 4], ["store", 4], ["dealer", 2]]],
 	B_MOUNT: [0.7, [["lodge", 20], ["lookout", 14], ["mine", 14], ["gas", 12], ["shack", 7], ["wreck", 7], ["radio", 6], ["camp", 5], ["motel", 4], ["diner", 3], ["store", 3]]],
+	B_SNOW: [0.72, [["station", 14], ["iglu", 16], ["skihuette", 14], ["eisfischer", 13], ["gas", 12], ["cabin", 9], ["radio", 5], ["wreck", 7], ["shack", 5], ["motel", 3], ["garage", 3], ["dealer", 3]]],
+	B_SWAMP: [0.72, [["stelzen", 20], ["bootsverleih", 13], ["tempel", 13], ["anleger", 12], ["gas", 12], ["shack", 8], ["wreck", 8], ["ruin", 6], ["trailer", 5], ["store", 3], ["dealer", 3]]],
+	B_COAST: [0.8, [["leuchtturm", 11], ["strandbar", 16], ["pier", 14], ["schiffswrack", 11], ["strandhaus", 15], ["gas", 12], ["motel", 6], ["camp", 5], ["diner", 4], ["wreck", 5], ["store", 4], ["dealer", 4]]],
 	B_VOLC: [0.65, [["geo", 14], ["observatory", 12], ["springs", 14], ["gas", 12], ["wreck", 12], ["ruin", 10], ["radio", 6], ["shack", 5], ["camp", 4]]],
 }
 
@@ -63,6 +70,8 @@ static func set_seed(s: int) -> void:
 	_site_cache.clear()
 	_raw_cache.clear()
 	_bseg.clear()
+	old_segs = -1
+	_road_z = INF
 	_n.clear()
 
 
@@ -97,12 +106,31 @@ static func road_x(z: float) -> float:
 	return 110.0 * _noise("rx1", 1.0 / 1100.0, 1).get_noise_1d(z) + 30.0 * _noise("rx2", 1.0 / 320.0, 1).get_noise_1d(z)
 
 
+# Die Höhe der Straße wird je Gelände-Zeile hundertfach gebraucht: letzten Wert merken
+static var _road_z := INF
+static var _road_h := 0.0
+
+
 static func road_y(z: float) -> float:
+	if z != _road_z:
+		_road_h = _road_y(z)
+		_road_z = z
+	return _road_h
+
+
+static func _road_y(z: float) -> float:
 	var y := 6.5 * _noise("ry1", 1.0 / 600.0, 1).get_noise_1d(z) + 1.6 * _noise("ry2", 1.0 / 150.0, 1).get_noise_1d(z)
 	# im Gebirge steigt die Straße zu einem Pass an
-	var wm: float = biome_weights(road_x(z), z)[B_MOUNT]
+	var bw := biome_weights(road_x(z), z)
+	var wm: float = bw[B_MOUNT]
 	if wm > 0.0:
 		y += wm * (24.0 + 14.0 * _noise("rym", 1.0 / 900.0, 1).get_noise_1d(z))
+	# Sumpf und Küste: flacher Damm knapp über dem Wasser
+	var ww: float = bw[B_SWAMP] + bw[B_COAST]
+	if ww > 0.0:
+		var low := bw[B_SWAMP] * 1.5 + bw[B_COAST] * 2.7
+		y = y * (1.0 - ww) + low + 0.5 * ww * _noise("ry2", 1.0 / 150.0, 1).get_noise_1d(z)
+		y = maxf(y, 1.1 * smooth(0.1, 0.28, ww))
 	return y
 
 
@@ -128,7 +156,50 @@ static func base_height(x: float, z: float) -> float:
 		h += bw[B_MOUNT] * (lift + 6.0 * n1 + ridge * ridge * amp + 3.0 * _noise("mtd", 1.0 / 40.0, 2).get_noise_2d(x, z))
 	if bw[B_VOLC] > 0.0:
 		h += bw[B_VOLC] * _volcano_height(x, z, n1)
+	if bw[B_SNOW] > 0.0:
+		# Winterland: weite, weich verwehte Schneehügel
+		h += bw[B_SNOW] * (11.0 * n1 + 1.1 * _noise("snow", 1.0 / 60.0, 2).get_noise_2d(x, z))
+	if bw[B_SWAMP] > 0.0:
+		# Sumpf: fast eben, etwa die Hälfte liegt knapp unter Wasser
+		h += bw[B_SWAMP] * (0.05 + 1.9 * _noise("pool", 1.0 / 60.0, 2).get_noise_2d(x, z))
+	if bw[B_COAST] > 0.0:
+		h += bw[B_COAST] * _coast_height(x, z, n1)
 	return h
+
+
+# Küste: links der Straße (−x) Strand und Meer, rechts Dünen und grünes Hinterland
+static func _coast_height(x: float, z: float, n1: float) -> float:
+	var u := road_x(z) - x
+	var fine := _noise("snow", 1.0 / 60.0, 2).get_noise_2d(x, z)
+	if u > 0.0:
+		var s := u - (60.0 + 13.0 * _noise("shore", 1.0 / 260.0, 2).get_noise_1d(z))
+		return clampf(-s * 0.06, -9.0, 2.5) + fine * 0.35
+	return 2.5 + smooth(30.0, 220.0, -u) * (9.0 + 14.0 * n1) + fine * (0.35 + smooth(12.0, 50.0, -u) * 1.6)
+
+
+# ---------------------------------------------------------------------------
+# Wasser: im Sumpf und an der Küste überall gleich hoch
+# ---------------------------------------------------------------------------
+const WATER_Y := 0.0
+const WATER_W := 0.55 # erst ab diesem Biom-Anteil gibt es Wasser
+
+
+static func wet(x: float, z: float) -> float:
+	var w := biome_weights(x, z)
+	return w[B_SWAMP] + w[B_COAST]
+
+
+# Boden oder, wo er tiefer liegt, die Wasseroberfläche
+static func surface_height(x: float, z: float) -> float:
+	var h := ground_height(x, z)
+	return WATER_Y if h < WATER_Y and wet(x, z) >= WATER_W else h
+
+
+# Wassertiefe an dieser Stelle (0 = trocken)
+static func water_depth(x: float, z: float) -> float:
+	if wet(x, z) < WATER_W:
+		return 0.0
+	return maxf(0.0, WATER_Y - ground_height(x, z))
 
 
 static func _desert_height(x: float, z: float, n1: float) -> float:
@@ -181,7 +252,13 @@ const B_DESERT := 0
 const B_FOREST := 1
 const B_MOUNT := 2
 const B_VOLC := 3
-const BIOME_NAMES := ["Wüste", "Nadelwald", "Gebirge", "Vulkanland"]
+const B_SNOW := 4
+const B_SWAMP := 5
+const B_COAST := 6
+const BIOMES := 7
+const BIOME_NAMES := ["Wüste", "Nadelwald", "Gebirge", "Vulkanland", "Winterland", "Sumpf", "Küste"]
+# Spielstände von vor Winterland, Sumpf und Küste: bis zu diesem Abschnitt bleibt die Strecke, wie sie war
+static var old_segs := -1
 const BIOME_LEN := 4200.0
 const BIOME_BLEND := 500.0
 
@@ -196,7 +273,16 @@ static func biome_of_seg(s: int) -> int:
 			_bseg.append(B_DESERT)
 			continue
 		var r := rng(k, 555)
-		_bseg.append((_bseg[k - 1] + 1 + r.randi() % 3) % 4)
+		if k <= old_segs:
+			_bseg.append((_bseg[k - 1] + 1 + r.randi() % 3) % 4)
+			continue
+		var b := (_bseg[k - 1] + 1 + r.randi() % (BIOMES - 1)) % BIOMES
+		# nichts, was gerade erst dran war: so bekommt man bald alle Landschaften zu sehen
+		for t in 6:
+			if not b in _bseg.slice(maxi(0, k - 3)):
+				break
+			b = r.randi() % BIOMES
+		_bseg.append(b)
 	return _bseg[s]
 
 
@@ -205,7 +291,7 @@ static func biome_weights(x: float, z: float) -> PackedFloat32Array:
 	var zz := -z + 220.0 * _noise("bwarp", 1.0 / 900.0, 1).get_noise_2d(x * 0.5, z)
 	var s := floori(zz / BIOME_LEN)
 	var f := zz - s * BIOME_LEN
-	var w := PackedFloat32Array([0, 0, 0, 0])
+	var w := PackedFloat32Array([0, 0, 0, 0, 0, 0, 0])
 	var t := smooth(BIOME_LEN - BIOME_BLEND, BIOME_LEN, f)
 	w[biome_of_seg(s)] += 1.0 - t
 	w[biome_of_seg(s + 1)] += t
@@ -215,7 +301,7 @@ static func biome_weights(x: float, z: float) -> PackedFloat32Array:
 static func biome_at(x: float, z: float) -> int:
 	var w := biome_weights(x, z)
 	var best := 0
-	for k in 4:
+	for k in BIOMES:
 		if w[k] > w[best]:
 			best = k
 	return best
@@ -229,7 +315,7 @@ const Z_DUNE := 1
 const Z_STEPPE := 2
 const Z_ROCK := 3
 const Z_RED := 4
-const ZONE_NAMES := ["Salzpfanne", "Dünen", "Buschsteppe", "Steinwüste", "Rote Erde", "Nadelwald", "Gebirge", "Vulkanland"]
+const ZONE_NAMES := ["Salzpfanne", "Dünen", "Buschsteppe", "Steinwüste", "Rote Erde", "Nadelwald", "Gebirge", "Vulkanland", "Winterland", "Sumpf", "Küste"]
 const ZONE_BOUNDS := [-0.38, -0.18, 0.05, 0.28]
 
 
@@ -254,7 +340,7 @@ static func _zone_raw(x: float, z: float) -> PackedFloat32Array:
 	return w
 
 
-# Zone für Anzeige: 0 bis 4 Wüstenzonen, 5 Nadelwald, 6 Gebirge, 7 Vulkanland
+# Zone für Anzeige: 0 bis 4 Wüstenzonen, 5 Nadelwald, 6 Gebirge, 7 Vulkanland, 8 Winterland, 9 Sumpf, 10 Küste
 static func zone_at(x: float, z: float) -> int:
 	var b := biome_at(x, z)
 	if b != B_DESERT:
@@ -334,7 +420,7 @@ static func _pick_type(i: int) -> String:
 	if t == "gas" and (_forced_gas(i - 1) or _forced_gas(i - 2) or _forced_gas(i - 3)):
 		return ""
 	# Autohändler: manche einfachen Häuser am Straßenrand sind welche
-	if i > 4 and t in ["house", "trailer", "ruin", "shack", "farm", "cabin", "lodge", "geo"] and rng(i, 79).randf() < DEALER_SHARE:
+	if i > 4 and t in ["house", "trailer", "ruin", "shack", "farm", "cabin", "lodge", "geo", "strandhaus", "skihuette"] and rng(i, 79).randf() < DEALER_SHARE:
 		return "dealer"
 	return t
 
@@ -356,6 +442,8 @@ static func _make_site(i: int):
 	var hl: float = SIZES[type][1]
 	var zc := -(i + 0.3 + r.randf() * 0.4) * SLOT
 	var side := 1 if i < 2 else (-1 if r.randf() < 0.5 else 1)
+	if type in SEASIDE:
+		side = -1
 	var slope := road_slope(zc)
 	var ln := sqrt(slope * slope + 1.0)
 	var yaw := atan2(slope / ln, 1.0 / ln) + (PI if side < 0 else 0.0)
@@ -386,7 +474,7 @@ static func _make_site(i: int):
 	return {
 		"i": i, "type": type, "zc": zc, "side": side, "yaw": yaw, "c": c, "s": s, "cx": cx, "cz": cz,
 		"hw": hw, "hl": hl, "h0": road_y(zc), "flat": type != "billboard", "margin": 12.0,
-		"r": sqrt(hw * hw + hl * hl) + 12.0,
+		"r": sqrt(hw * hw + hl * hl) + 12.0 + (45.0 if type == "pier" else 0.0), # der Steg reicht weit hinaus
 		"open": (i == 0 or open_roll < 0.72) if type == "gas" else true,
 		# Beute-Zustand: schon geplündert (wenig), normal oder unberührt (viel)
 		"loot": 1.0 if i < 2 else (0.45 if lr < 0.3 else (1.0 if lr < 0.82 else 1.7)),
@@ -399,6 +487,9 @@ static func site_to_world(d: Dictionary, lx: float, lz: float) -> Vector2:
 
 
 static var _infl_h := 0.0
+static var _infl_sink := false
+# Bauten auf Pfählen: darunter wird der Boden so tief ausgehoben, dass Wasser steht
+const SUNK := {"stelzen": 2.3, "anleger": 2.6, "bootsverleih": 2.6}
 
 
 static func site_influence(x: float, z: float) -> float:
@@ -419,17 +510,22 @@ static func site_influence(x: float, z: float) -> float:
 		var v := 1.0 - smooth(0.0, st.margin, sqrt(ex * ex + ez * ez))
 		if v > m:
 			m = v
-			_infl_h = st.h0
+			_infl_h = st.h0 - SUNK.get(st.type, 0.0)
+			_infl_sink = SUNK.has(st.type)
 	return m
 
 
 static func ground_height(x: float, z: float) -> float:
 	var d := dist_to_road(x, z)
 	var ry := road_y(z)
-	var t := smooth(ROAD_HALF + 2.0, ROAD_HALF + 40.0, d)
+	var ww := wet(x, z)
+	var t := smooth(ROAD_HALF + 2.0, ROAD_HALF + 40.0 - 18.0 * ww, d)
 	var h := ry + (base_height(x, z) - ry) * t
+	if ww > 0.0 and h < 0.8:
+		# am Rand des Bioms liegt das Land über dem Wasser, damit nirgends eine Wasserkante in der Luft hängt
+		h += (0.8 - h) * smooth(0.1, 0.28, ww) * (1.0 - smooth(WATER_W, 0.9, ww))
 	var m := site_influence(x, z)
 	if m > 0.0:
-		m *= smooth(ROAD_HALF + 0.5, ROAD_HALF + 2.5, d)
+		m *= smooth(ROAD_HALF + 2.0, ROAD_HALF + 9.0, d) if _infl_sink else smooth(ROAD_HALF + 1.2, ROAD_HALF + 3.4, d)
 		h += (_infl_h - h) * m
 	return h

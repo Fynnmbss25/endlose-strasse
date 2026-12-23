@@ -9,6 +9,9 @@ const JUMP := 5.2
 const GRAVITY := 9.81 * 1.6
 
 var speed := 0.0
+var swimming := false
+var splash := false # gerade ins Wasser gekommen
+var _under := 0.0
 var phase := 0.0
 var step_event := false
 var landing := 0.0
@@ -72,15 +75,31 @@ func step(delta: float, move: Dictionary, cam_yaw: float) -> void:
 	if dir.length() > 1.0:
 		dir = dir.normalized()
 	var target_speed: float = (RUN if move.get("run", false) else WALK) * move.get("speed_mul", 1.0)
+	# Wasser: im Flachen langsam waten, im Tiefen schwimmen (der Kopf bleibt oben)
+	var gp := global_position
+	var under := Shape.WATER_Y - gp.y if gp.y < Shape.WATER_Y and Shape.wet(gp.x, gp.z) >= Shape.WATER_W else 0.0
+	var was_swim := swimming
+	swimming = under > 1.15 and Shape.water_depth(gp.x, gp.z) > 1.2
+	splash = under > 0.3 and _under <= 0.3
+	_under = under
+	target_speed *= lerpf(1.0, 0.5, clampf(under / 1.1, 0.0, 1.0))
 	var want := dir * target_speed
-	var accel := 14.0 if is_on_floor() else 3.0
+	var accel := 14.0 if is_on_floor() else (8.0 if swimming else 3.0)
 	velocity.x = move_toward(velocity.x, want.x, accel * delta * target_speed)
 	velocity.z = move_toward(velocity.z, want.z, accel * delta * target_speed)
-	if is_on_floor():
+	if swimming or (was_swim and under > 1.0 and not is_on_floor()):
+		velocity.y = lerpf(velocity.y, clampf((under - 1.32) * 5.0, -2.5, 2.5), 1.0 - exp(-delta * 7.0))
+		if move.get("jump", false) and under < 1.5:
+			velocity.y = JUMP * 0.95 # aus dem Wasser auf einen Steg springen
+		_fall_v = 0.0
+	elif is_on_floor():
 		if move.get("jump", false):
 			velocity.y = JUMP
 	else:
-		velocity.y -= GRAVITY * delta
+		velocity.y -= GRAVITY * delta * (0.45 if under > 0.5 else 1.0)
+		if under > 0.5:
+			velocity.y = maxf(velocity.y, -3.0) # das Wasser bremst den Sturz
+			_fall_v = 0.0
 	_fall_v = minf(_fall_v, velocity.y)
 	move_and_slide()
 	landing = 0.0
@@ -117,7 +136,9 @@ func update_model(visible_now: bool, delta: float) -> void:
 	if _gesture > 0.0:
 		return
 	var want := "idle"
-	if not is_on_floor():
+	if swimming:
+		want = "walk" if speed > 0.4 else "idle"
+	elif not is_on_floor():
 		want = "jump" if velocity.y > 0 else "fall"
 	elif speed > 5.0:
 		want = "sprint"

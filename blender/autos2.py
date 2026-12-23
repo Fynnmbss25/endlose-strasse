@@ -48,6 +48,19 @@ def neu(C):
         open=True, face='buggy', gr=(0, 0, 0), hl=((.38, .82, .10),), blinker=(.48, .62), bumper=False, hood=False, spare=False, two=True, wx=.10, ww=.15, boards=False, plate='ES·BG 68', tailbox=(.56, .78, .14), ziel=None, aerial=False)
     out['rettung'] = make(van, style='van', colors=dict(Leder=(.10, .12, .16), Leder2=(.05, .05, .06), Himmel=(.72, .72, .70)), plate='ES·RD 112', roofmat='Weiss', gmat='Lack', schlitze=False)
     out['eiswagen'] = make(van, style='van', colors=dict(Leder=(.55, .42, .36), Leder2=(.45, .16, .20), Himmel=(.75, .68, .58)), plate='ES·EIS 1', sides=[(0, .27, (.035, .26)), (.27, .63, (.31, .60)), (.63, 1, None)], schiebe=False, schlitze=False)
+    out['taxi'] = make(sedan, style='sedan', colors=dict(Leder=(.03, .03, .032), Leder2=(.07, .07, .075), Himmel=(.45, .43, .38)), plate='ES·TX 24', roofmat='Lack')
+    # Stretch-Limousine: Limousine mit 1,4 m längerem Radstand, Fahrer sitzt vorn
+    k = .70
+    out['limo'] = make(sedan, style='sedan', L=7.0, z0=-2.95, z1=2.90, colors=dict(Leder=(.42, .38, .32), Leder2=(.05, .05, .055), Himmel=(.45, .42, .38)),
+        W=[(-2.95, .76), (-2.0, .92), (-.3, .90), (1.3, .90), (2.0, .92), (2.95, .78)], H=[(-2.95, .84), (-2.4, .98), (-1.9, 1.02), (1.5, 1.02), (2.2, .98), (2.95, .88)],
+        B=[(-2.95, .40), (-2.4, .27), (2.4, .26), (2.95, .36)], crown=[(-2.95, .03), (-2, .05), (1.5, .06), (2.2, .10), (2.95, .06)],
+        rs=.12, rf=.16, rr=.18, xb=.775, xt=.625, roof=1.49, cowl=.74 + k, wt=.28 + k, rr_=-1.62, rb=-2.10, eye=(.35, 1.26, -.04 + k),
+        sides=[(0, .25, (.045, .235)), (.25, .43, (.265, .415)), (.43, .61, (.445, .595)), (.61, .79, (.625, .775)), (.79, .93, (.805, .915)), (.93, 1, None)],
+        doors=[(1.40, .52), (-1.05, -1.80)], plate='ES·VIP 1', roofmat='Lack', gr=(.44, .20, .62))
+    out['feuerwehr'] = make(van, style='van', L=6.6, wr=.42, z0=-3.10, z1=2.86, colors=dict(Leder=(.05, .05, .055), Leder2=(.04, .04, .045), Himmel=(.55, .53, .50)),
+        W=[(-3.1, .98), (-1, 1.02), (2.0, 1.02), (2.86, .95)], H=[(-3.1, 1.31), (2.2, 1.31), (2.86, 1.23)], B=[(-3.1, .46), (-2.3, .38), (2.3, .38), (2.86, .44)], crown=[(-3.1, .01), (2.3, .02), (2.86, .02)],
+        belt=1.30, xb=.935, xt=.875, roof=2.26, cowl=2.47, wt=2.18, rr_=-2.94, rb=-3.02, Ra=.49, ww=.24, wx=-.12,
+        sides=[(0, .205, (.028, .195)), (.205, .36, (.22, .345)), (.36, 1, None)], doors=[(2.42, 1.38)], eye=(.46, 1.80, 1.66), gmat='Lack', roofmat='Weiss', schiebe=False, schlitze=False, plate='ES·FW 112', hl=((.66, .90, .115),), blinker=(.66, 1.12), by=.54)
     n = 7
     u0, u1 = .115, .985
     out['bus'] = make(van, style='van', L=10.4, wr=.48, z0=-5.08, z1=5.10, colors=dict(Leder=(.10, .13, .20), Leder2=(.04, .05, .07), Himmel=(.60, .57, .50)),
@@ -161,6 +174,66 @@ def extra(name, A, I, G, d, q):
             A.tube([V(s * .30, .36, z1 + .05), V(s * .30, .80, z1 + .11)], .024, 'Schwarz', 10)
         for y in (.45, .62, .79):
             A.tube([V(-.46, y, z1 + .07), V(-.30, y, z1 + .10), V(.30, y, z1 + .10), V(.46, y, z1 + .07)], .020, 'Schwarz', 10)
+    if name == 'taxi':
+        for s in (1, -1):
+            for i in range(26):  # Schachbrettstreifen
+                z = .98 - i * .085
+                side([(.78 + .05 * (i % 2), z), (.78 + .05 * (i % 2), z - .083)], .05, .003, 'Schwarz', s, .04)
+            h = pj.side(.60, -.20, s)
+            A.text('TAXI', .20, Matrix.Translation(h[0] + V(s * .014, 0, 0)) @ Matrix.Rotation(s * pi / 2, 4, 'Y'), 'Schwarz', .003)
+        A.rbox((.62, .035, .20), (0, roof + .075, .02), 'Schwarz', .01, 2)
+        A.rbox((.56, .16, .15), (0, roof + .17, .02), 'Scheinwerfer', .035, 3)
+        for r in (0, pi):
+            A.text('TAXI', .13, Matrix.Translation((0, roof + .17, .02)) @ Matrix.Rotation(r, 4, 'Y') @ Matrix.Translation((0, 0, .077)), 'Schwarz', .002)
+    if name == 'limo':
+        for s in (1, -1):
+            side([(.66, z1 - .45), (.66, z0 + .45)], .035, .016, 'Chrom', s)
+            side([(.30, 1.46), (.30, -1.46)], .05, .02, 'Chrom', s)
+            # Standarten auf den Kotflügeln
+            y = pj.top(s * .62, 2.45)[0].y
+            A.tube([V(s * .62, y - .02, 2.45), V(s * .62, y + .30, 2.45)], .005, 'Chrom', 8)
+            A.rbox((.004, .10, .17), (s * .62, y + .24, 2.36), 'Rot', .001, 1)
+        # Fahrgastraum: Bank längs, Rückbank, Bar mit Flaschen, Trennscheibe
+        fl = .33
+        I.rbox((.44, .26, 1.55), (.50, fl + .16, -.62), 'Leder', .05, 3)
+        I.rbox((.12, .46, 1.55), (.68, fl + .44, -.62), 'Leder', .04, 3)
+        I.rbox((1.36, .26, .50), (0, fl + .16, -1.62), 'Leder', .05, 3)
+        I.rbox((1.36, .52, .14), (0, fl + .46, -1.86), 'Leder', .05, 3, (-.18, 0))
+        I.rbox((.30, .48, 1.05), (-.55, fl + .24, -.52), 'Holz', .02, 3)
+        I.rbox((.32, .02, 1.08), (-.55, fl + .49, -.52), 'Chrom', .006, 2)
+        for i in range(5):
+            I.lathe([(0, .03), (.14, .03), (.19, .011), (.25, .011), (.25, .001)], 'Glas' if i % 2 else 'Holz', 12, Matrix.Translation((-.58, fl + .50, -.15 - i * .17)) @ Matrix.Rotation(pi / 2, 4, 'Z'))
+        I.rbox((1.40, .42, .03), (0, fl + .34, .26), 'Leder2', .01, 2)
+    if name == 'feuerwehr':
+        for s in (1, -1):
+            for a, b in ((z1 - .45, wz + Ra + .05), (wz - Ra - .05, -wz + Ra + .05), (-wz - Ra - .05, z0 + .16)):
+                side([(1.16, a), (1.16, b)], .13, .004, 'Weiss', s)
+            A.text('FEUERWEHR', .27, Matrix.Translation((s * (xb - .040), 2.02, -1.0)) @ Matrix.Rotation(s * pi / 2, 4, 'Y') @ Matrix.Rotation(-.065, 4, 'X'), 'Weiss', .006)
+            for j in range(3):  # Rollläden der Gerätefächer
+                zc = .04 - j * 1.02
+                for i in range(11):
+                    y = 1.36 + i * .046
+                    A.rbox((.02, .038, .92), (s * (xb + .010 - (y - 1.30) * .058), y, zc), 'Stahl', .006, 1)
+                A.rbox((.03, .035, .30), (s * (xb + .018), 1.40, zc), 'Chrom', .008, 2)
+            A.tube([V(s * (xt - .05), roof + .05, 1.0), V(s * (xt - .05), roof + .14, .96), V(s * (xt - .05), roof + .14, -2.80), V(s * (xt - .05), roof + .05, -2.86)], .015, 'Chrom', 8)
+            A.rbox((.14, .10, .10), (s * .62, roof + .13, -2.72), 'Blaulicht', .035, 3)
+            # Leiter, zweiteilig
+            for y, x0, za, zb in ((.22, .30, 1.35, -3.05), (.30, .23, .95, -2.80)):
+                A.rbox((.035, .07, za - zb), (s * x0, roof + y, (za + zb) / 2), 'Stahl', .008, 2)
+        for y, x0, za, zb in ((.22, .30, 1.35, -3.05), (.30, .23, .95, -2.80)):
+            for i in range(int((za - zb) / .29)):
+                z = za - .12 - i * .29
+                A.tube([V(-x0, roof + y, z), V(x0, roof + y, z)], .013, 'Stahl', 8)
+        for z in (.6, -1.9):
+            A.rbox((1.1, .07, .08), (0, roof + .15, z), 'Schwarz', .01, 2)
+        lightbar(A, roof + .10, 1.72, .70)
+        P, N = pj.line('front', [(-.62, 1.10), (.62, 1.10)], step=.05); A.strip(P, N, .11, .006, 'Weiss')
+        # Schlauchhaspel am Heck
+        A.lathe([(-.36, .30), (-.33, .30), (-.33, .22), (.33, .22), (.33, .30), (.36, .30)], ['Rot', 'Rot', 'Weiss', 'Rot', 'Rot'], 28, Matrix.Translation((0, .98, z0 - .20)))
+        for i in range(9):
+            A.lathe([(-.034, .225), (0, .262), (.034, .225)], 'Leder2', 28, Matrix.Translation((-.29 + i * .072, .98, z0 - .20)))
+        for s in (1, -1):
+            A.rbox((.03, .10, .30), (s * .39, .98, z0 - .10), 'Stahl', .01, 2)
     if name == 'rettung':
         for s in (1, -1):
             for a, b in ((z1 - .40, wz + Ra + .04), (wz - Ra - .04, -wz + Ra + .04), (-wz - Ra - .04, z0 + .14)):

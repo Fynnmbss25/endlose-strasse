@@ -146,6 +146,8 @@ func _ready() -> void:
 	add_child(cam)
 	cam.make_current()
 	# Hitzeflimmern als bildschirmfüllendes Rechteck vor der Kamera
+	natur = Natur.new()
+	add_child(natur)
 	heat = MeshInstance3D.new()
 	var hq := QuadMesh.new()
 	hq.size = Vector2(2, 2)
@@ -482,7 +484,7 @@ func _save_dict() -> Dictionary:
 	for vid in vehicle_states:
 		others.append(vehicle_states[vid])
 	return {
-		"v": 3, "seed": Shape.seed_value, "hours": hours, "day": day_count, "odometer": odometer, "money": money, "mode": mode, "hardcore": hardcore,
+		"v": 3, "seed": Shape.seed_value, "old_segs": Shape.old_segs, "hours": hours, "day": day_count, "odometer": odometer, "money": money, "mode": mode, "hardcore": hardcore,
 		"survival": survival.to_dict(),
 		"car": car.to_dict(), "vehicles": others, "driven": driven_vid,
 		"player": {"x": player.global_position.x, "z": player.global_position.z, "yaw": cam_yaw},
@@ -503,8 +505,17 @@ func load_game() -> bool:
 	return true
 
 
+# Spielstand von vor den neuen Landschaften: bis kurz hinter die weiteste Stelle bleibt alles beim Alten
+func _segs_before(data: Dictionary) -> int:
+	var far := minf(float(data.car.z), float(data.get("player", {}).get("z", 0.0)))
+	for d in data.get("vehicles", []):
+		far = minf(far, float(d.z))
+	return floori(maxf(-far, 0.0) / Shape.BIOME_LEN) + 1
+
+
 func _apply_save(data: Dictionary) -> void:
 	Shape.set_seed(int(data.seed))
+	Shape.old_segs = int(data.old_segs) if data.has("old_segs") else _segs_before(data)
 	hours = data.hours
 	day_count = int(data.day)
 	odometer = data.odometer
@@ -832,7 +843,7 @@ func use_label(it: Dictionary) -> String:
 	if it.type == "flashlight":
 		return "Ausschalten" if flash_on else "Einschalten"
 	if it.type == "jerry" and it.get("fill", 0.0) > 0 and near_car():
-		return "In den Tank"
+		return "Umfüllen …"
 	if it.type == "repair" and near_car():
 		return "Motor reparieren"
 	if Guns.is_gun(it.type):
@@ -856,7 +867,7 @@ func use_item(it: Dictionary) -> void:
 			toggle_flashlight()
 			return
 		"jerry":
-			pour_jerry(it)
+			ui.open_fuel() # dort die Literzahl wählen
 			return
 		"repair":
 			repair_engine(it)
@@ -878,10 +889,11 @@ func use_item(it: Dictionary) -> void:
 	ui.show_hint("%s: %s" % [msg, d.name], 2)
 
 
-func pour_jerry(it: Dictionary, in_trunk: bool = false) -> void:
+# want: gewünschte Liter; es fließt höchstens, was da ist und noch hineinpasst
+func pour_jerry(it: Dictionary, in_trunk: bool = false, want: float = 1e9) -> void:
 	if not _can_refuel():
 		return
-	var liters := minf(it.get("fill", 0.0), car.tank - car.fuel)
+	var liters := minf(want, minf(it.get("fill", 0.0), car.tank - car.fuel))
 	if liters <= 0.05:
 		ui.show_hint("Der Tank ist schon voll" if it.get("fill", 0.0) > 0 else "Der Kanister ist leer", 2)
 		return
@@ -893,10 +905,10 @@ func pour_jerry(it: Dictionary, in_trunk: bool = false) -> void:
 
 
 # Umgekehrt: Benzin aus dem Tank zurück in den Kanister
-func siphon(it: Dictionary, in_trunk: bool = false) -> void:
+func siphon(it: Dictionary, in_trunk: bool = false, want: float = 1e9) -> void:
 	if not _can_refuel():
 		return
-	var liters := minf(Items.ITEMS.jerry.cap - float(it.get("fill", 0.0)), car.fuel)
+	var liters := minf(want, minf(Items.ITEMS.jerry.cap - float(it.get("fill", 0.0)), car.fuel))
 	if liters <= 0.05:
 		ui.show_hint("Der Tank ist leer" if car.fuel <= 0.05 else "Der Kanister ist schon voll", 2)
 		return
@@ -905,6 +917,31 @@ func siphon(it: Dictionary, in_trunk: bool = false) -> void:
 	net.send_vehicle(car, in_trunk, false)
 	audio.play("pour")
 	ui.show_hint("%.1f L abgezapft. Tank: %.1f L" % [liters, car.fuel], 3)
+
+
+# Mehrere Kanister nacheinander, bis die gewünschten Liter geflossen sind.
+# list: [[Kanister, im Kofferraum?]], into: true = in den Tank, false = aus dem Tank
+func pour_many(list: Array, into: bool, want: float) -> void:
+	if not _can_refuel():
+		return
+	var before := car.fuel
+	var trunk_used := false
+	for e in list:
+		var it: Dictionary = e[0]
+		var left := want - absf(car.fuel - before)
+		var fill := float(it.get("fill", 0.0))
+		var l := minf(left, minf(fill, car.tank - car.fuel) if into else minf(Items.ITEMS.jerry.cap - fill, car.fuel))
+		if l <= 0.001:
+			continue
+		car.fuel = clampf(car.fuel + (l if into else -l), 0.0, car.tank)
+		it["fill"] = maxf(0.0, roundf((fill + (-l if into else l)) * 10.0) / 10.0)
+		trunk_used = trunk_used or e[1]
+	var done := absf(car.fuel - before)
+	if done <= 0.05:
+		return
+	net.send_vehicle(car, trunk_used, false)
+	audio.play("pour")
+	ui.show_hint(("%.1f L eingefüllt. Tank: %.1f L" if into else "%.1f L abgezapft. Tank: %.1f L") % [done, car.fuel], 3)
 
 
 func _can_refuel() -> bool:
@@ -1828,6 +1865,10 @@ func _physics_process(delta: float) -> void:
 		audio.thud(car.impact * 1.5)
 		if mode == "car":
 			shake = minf(1.5, car.impact * 0.12)
+	if mode == "car" and car.flooded and not was_flooded:
+		audio.play("pour")
+		ui.show_hint("Der Motor ist abgesoffen! Stell das Auto mit R (oder im Pausemenü) zurück auf die Straße.", 6)
+	was_flooded = car.flooded
 	if car.landing > 3.0:
 		audio.thud(car.landing)
 		if mode == "car":
@@ -1842,6 +1883,8 @@ func _physics_process(delta: float) -> void:
 			audio.step(Shape.dist_to_road(player.global_position.x, player.global_position.z) < Shape.ROAD_HALF)
 		if player.landing > 3.0:
 			audio.step(false)
+		if player.splash:
+			audio.play("pour")
 		if player.landing > 10.0:
 			survival.damage((player.landing - 10.0) * 6.0)
 			ui.show_hint("Autsch!", 1.5)
@@ -1886,7 +1929,7 @@ func _process(delta: float) -> void:
 				var zn := Shape.zone_at(zp.x, zp.z)
 				if zn != cur_zone:
 					if cur_zone >= 0:
-						var sub := ["", "", "", "", "", " — Blockhütten, Sägewerke, Förstereien", " — Berghütten, Aussichtspunkte, Minen", " — Lavafelder, Kraftwerke, heiße Quellen"]
+						var sub := ["", "", "", "", "", " — Blockhütten, Sägewerke, Förstereien", " — Berghütten, Aussichtspunkte, Minen", " — Lavafelder, Kraftwerke, heiße Quellen", " — Forschungsstationen, Iglus, Skihütten", " — Stelzenhäuser, Tempelruinen, Bootsverleihe", " — Leuchttürme, Strandbars, gestrandete Schiffe"]
 						ui.show_hint(Shape.ZONE_NAMES[zn] + sub[zn], 4)
 					cur_zone = zn
 			# zu Fuß gilt das Fahrzeug, neben dem man steht, als das aktuelle
@@ -1986,9 +2029,12 @@ func _process(delta: float) -> void:
 	player.update_model(mode == "foot" and foot_cam == "third", delta)
 	_update_camera(delta)
 	_update_lights()
+	var here := Shape.biome_weights(cam.global_position.x, cam.global_position.z)
+	sky.set_biome(here)
 	sky.update(hours, cam.global_position)
+	natur.update(cam.global_position, car.linear_velocity if mode == "car" and not car.freeze else Vector3.ZERO, here)
 	# Flimmern nur in der Mittagshitze (etwa 9 bis 18 Uhr, am stärksten um 14 Uhr)
-	var hot := clampf(1.0 - absf(hours - 14.0) / 5.0, 0.0, 1.0)
+	var hot := clampf(1.0 - absf(hours - 14.0) / 5.0, 0.0, 1.0) * (1.0 - here[Shape.B_SNOW] - here[Shape.B_SWAMP] - here[Shape.B_COAST])
 	heat.visible = Gfx.heat and hot > 0.01
 	if heat.visible:
 		heat_mat.set_shader_parameter("strength", hot * sky.day)
@@ -1999,6 +2045,8 @@ func _process(delta: float) -> void:
 
 # Falsche Richtung: vorwärts geht es immer nach -z die Straße entlang
 var wrong_t := 0.0
+var was_flooded := false
+var natur: Natur
 
 
 func _check_direction(delta: float) -> void:
@@ -2197,7 +2245,7 @@ func _update_camera(delta: float) -> void:
 		# das Auto steht rechts im Bild (links ist das Menü)
 		var a := sin(t * 0.08) * 0.75
 		var cp := f + Vector3(-cos(a) * 8.5, 2.0, sin(a) * 8.5)
-		cp.y = maxf(cp.y, Shape.ground_height(cp.x, cp.z) + 1.2)
+		cp.y = maxf(cp.y, Shape.surface_height(cp.x, cp.z) + 1.2)
 		cam.global_position = cp
 		cam.look_at(f + Vector3(0, 0.8, 0))
 		cam.rotate_object_local(Vector3.UP, 0.3)
@@ -2216,7 +2264,7 @@ func _update_camera(delta: float) -> void:
 			var tgt := pp + Vector3(0, 1.5, 0)
 			var right := Vector3(cos(cam_yaw), 0, -sin(cam_yaw))
 			var pos := tgt - dir * 4.2 + right * 0.5
-			pos.y = maxf(pos.y, Shape.ground_height(pos.x, pos.z) + 0.4)
+			pos.y = maxf(pos.y, Shape.surface_height(pos.x, pos.z) + 0.4)
 			cam.global_position = pos
 			cam.look_at(tgt + right * 0.5 + dir * 2.0)
 			cam.fov = guns.fov(65.0)
@@ -2234,7 +2282,7 @@ func _update_camera(delta: float) -> void:
 			cam_init = true
 		cam_pos = cam_pos.lerp(tp, 1.0 - exp(-delta * (6.0 + maxf(0.0, absf(car.speed) - 38.0) * 0.2)))
 		cam_look = cam_look.lerp(lk, 1.0 - exp(-delta * 12.0))
-		cam_pos.y = maxf(cam_pos.y, Shape.ground_height(cam_pos.x, cam_pos.z) + 0.8)
+		cam_pos.y = maxf(cam_pos.y, Shape.surface_height(cam_pos.x, cam_pos.z) + 0.8)
 		cam.global_position = cam_pos
 		cam.look_at(cam_look)
 		cam.fov = 60.0 + minf(14.0, absf(car.speed) * 0.35)

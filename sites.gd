@@ -1,5 +1,5 @@
 class_name Sites
-# Alle 24 Arten von Orten am Straßenrand. Jeder Ort wird aus seinem Seed gewürfelt:
+# Alle Arten von Orten am Straßenrand. Jeder Ort wird aus seinem Seed gewürfelt:
 # Größe, Zustand, Einrichtung und Beute sind bei jedem Ort anders.
 
 const FLOOR := 0.06 # Oberkante der Holzböden
@@ -58,6 +58,19 @@ static func build(d: Dictionary) -> Dictionary:
 		"geo": _geo(k, r)
 		"observatory": _observatory(k, r)
 		"springs": _springs(k, r)
+		"station": _station(k, r)
+		"iglu": _iglu(k, r)
+		"skihuette": _skihuette(k, r)
+		"eisfischer": _eisfischer(k, r)
+		"stelzen": _stelzen(k, r)
+		"bootsverleih": _bootsverleih(k, r)
+		"tempel": _tempel(k, r)
+		"anleger": _anleger(k, r)
+		"leuchtturm": _leuchtturm(k, r)
+		"strandbar": _strandbar(k, r)
+		"pier": _pier(k, r)
+		"schiffswrack": _schiffswrack(k, r)
+		"strandhaus": _strandhaus(k, r)
 	return k.finish()
 
 
@@ -1643,3 +1656,596 @@ static func _springs(k: Kit, r: RandomNumberGenerator) -> void:
 	k.solid(0.15, 2.2, 0.15, "darkWood", -6, 0, 1)
 	k.solid(0.15, 2.2, 0.15, "darkWood", -6, 0, 4)
 	k.sign_text(["HEISSE QUELLEN", "BADEN AUF EIGENE GEFAHR"], 3.2, 1.2, -6.1, 1.4, 2.5, -PI / 2, {"bg": "#2a4a5a"})
+
+
+# ---------------------------------------------------------------------------
+# Winterland
+# ---------------------------------------------------------------------------
+# Wegweiser an zwei Pfosten, zur Straße gedreht
+static func post_sign(k: Kit, lines: Array, z: float, bg: String, x: float = -7.5, w: float = 3.2) -> void:
+	for s in [-1, 1]:
+		k.solid(0.16, 2.5, 0.16, "darkWood", x, 0, z + s * (w / 2.0 - 0.2))
+	k.sign_text(lines, w, 1.2, x - 0.12, 1.6, z, -PI / 2, {"bg": bg})
+
+
+# Kuppel aus Ringen
+static func dome(k: Kit, mat: String, x: float, y: float, z: float, r: float) -> void:
+	for i in 5:
+		var a0 := PI / 2.0 * i / 5.0
+		var a1 := PI / 2.0 * (i + 1) / 5.0
+		k.cyl(maxf(0.02, cos(a1) * r), cos(a0) * r, (sin(a1) - sin(a0)) * r, 18, mat, x, y + sin(a0) * r, z)
+
+
+static func _station(k: Kit, r: RandomNumberGenerator) -> void:
+	# Hauptmodul: rot, begehbar
+	var H := 2.7
+	k.box(9.0, 0.08, 6.4, "darkMetal", 2, 0, -5)
+	k.wall("z", -2.4, -8, -2, H, 0.24, "brandRed", [{"c": -4.0, "w": 1.1, "y0": 0.0, "y1": 2.1}, {"c": -6.4, "w": 1.2, "y0": 1.0, "y1": 1.9}])
+	k.wall("z", 6.4, -8, -2, H, 0.24, "brandRed", [{"c": -5.0, "w": 1.6, "y0": 1.0, "y1": 1.9}])
+	k.wall("x", -8, -2.4, 6.4, H, 0.24, "brandRed", [{"c": 0.0, "w": 1.4, "y0": 1.0, "y1": 1.9}, {"c": 4.0, "w": 1.4, "y0": 1.0, "y1": 1.9}])
+	k.wall("x", -2, -2.4, 6.4, H, 0.24, "brandRed", [{"c": 3.6, "w": 1.4, "y0": 1.0, "y1": 1.9}])
+	k.box(9.6, 0.3, 6.8, "white", 2, H, -5)
+	for x in [-2.4, 2.0, 6.4]:
+		k.box(0.3, H + 0.1, 0.3, "white", x, 0, -8.0)
+		k.box(0.3, H + 0.1, 0.3, "white", x, 0, -2.0)
+	# Labor innen
+	bed(k, 5.2, -7.0)
+	table(k, 2.4, -7.2)
+	chair(k, 2.4, -6.4, 0.0)
+	k.box(0.7, 0.9, 2.4, "darkMetal", 5.8, 0.06, -3.6)
+	for z in [-4.3, -3.6, -2.9]:
+		k.box(0.06, 0.4, 0.5, "screen", 5.75, 1.05, z)
+	k.container(5.6, 1.0, -3.6, "Funkgerät-Schrank", "workbench", 1, 3)
+	fridge(k, 0.2, -7.4, 0.0, "Vorratsschrank", "fridge")
+	k.container(-1.6, 1.0, -2.6, "Notfallschrank", "cabinet", 1, 3)
+	# Radarkuppel auf Sockel
+	k.solid(5.0, 1.6, 5.0, "paintA", 4, 0, 6)
+	k.cyl(2.3, 2.3, 0.5, 18, "white", 4, 1.6, 6)
+	dome(k, "white", 4, 2.1, 6, 2.3)
+	# Schüssel auf Mast
+	k.solid(0.3, 5.0, 0.3, "metal", -3.5, 0, 4)
+	Kit.cyl_into(k._st("offwhite"), Transform3D(Basis(Vector3(0, 0, 1), 0.9), Vector3(-3.7, 5.3, 4)), 1.5, 0.15, 0.6, 16)
+	Kit.cyl_into(k._st("darkMetal"), Transform3D(Basis(Vector3(0, 0, 1), 0.9), Vector3(-4.3, 5.8, 4)), 0.03, 0.05, 1.4, 6)
+	# Schneemobil, Fässer, Kisten, Fahne
+	k.model("nat_schneemobil", {"scale": 1.0}, -4.2, 0, -0.4, 0.5, true)
+	barrel(k, 7.6, 2.0, "brandRed")
+	barrel(k, 8.4, 2.6, "darkMetal")
+	crate(k, 0.2, 2.2, 0.3, "Expeditionskiste", "crate")
+	crate(k, 1.3, 2.5, -0.2, "Expeditionskiste", "workbench")
+	k.box(0.08, 7.0, 0.08, "metal", -7.0, 0, 9)
+	k.box(0.03, 0.9, 1.5, "brandYellow", -7.0, 6.0, 9.8)
+	k.spawn(1.0, 0.15, -4.5, "crate", 0.6)
+	k.spawn(-2.0, 0.1, 6.5, "trash", 0.5)
+	post_sign(k, ["POLARSTATION", "ENDLOS-NORD · −32 °C"], 5.0, "#1e3f66", -10.5)
+	k.light(2, 2.4, -5)
+	k.light(-3.0, 2.6, -1.4)
+
+
+static func _one_iglu(k: Kit, x: float, z: float) -> void:
+	k.model("nat_iglu", {"scale": 1.0}, x - 0.53, -0.02, z, 0.0, false)
+	for i in 14:
+		var a := TAU * i / 14.0
+		if absf(angle_difference(a, PI)) < 0.40:
+			continue
+		k.collider(x + cos(a) * 2.45, z + sin(a) * 2.45, 0.2, 0.62, -a, 2.4)
+	for s in [-1, 1]:
+		k.collider(x - 3.0, z + s * 0.98, 0.72, 0.15, 0.0, 1.6)
+	k.box(2.4, 0.05, 2.4, "rug", x + 0.3, 0.01, z)
+
+
+static func _snowman(k: Kit, x: float, z: float) -> void:
+	k.brk_begin()
+	for e in [[0.55, 0.42], [0.40, 1.18], [0.27, 1.74]]:
+		var s := SphereMesh.new()
+		s.radius = e[0]
+		s.height = e[0] * 1.9
+		k.mesh(s, "white", Transform3D(Basis(), Vector3(x, e[1], z)))
+	Kit.cyl_into(k._st("brandRed"), Transform3D(Basis(Vector3(0, 0, 1), PI / 2.0), Vector3(x - 0.38, 1.75, z)), 0.0, 0.045, 0.3, 6)
+	for s in [-1, 1]:
+		k.box(0.05, 0.06, 0.06, "black", x - 0.25, 1.83, z + s * 0.1)
+		k.box(0.04, 0.04, 0.9, "darkWood", x, 1.35, z + s * 0.65)
+	k.cyl(0.19, 0.2, 0.32, 12, "black", x, 1.96, z)
+	k.cyl(0.32, 0.32, 0.03, 12, "black", x, 1.95, z)
+	k.circle(x, z, 0.5, 1.8)
+	k.brk_end("bush", [[x, z]], 0.5, 1.9)
+
+
+static func _iglu(k: Kit, r: RandomNumberGenerator) -> void:
+	_one_iglu(k, 4.0, -5.5)
+	_one_iglu(k, 5.0, 5.0)
+	bed(k, 5.2, -6.0)
+	crate(k, 4.2, -4.0, 0.3, "Vorratskiste", "fridge")
+	k.container(6.4, 0.5, 5.6, "Fellbündel", "cabinet", 1, 3)
+	k.box(0.7, 0.4, 0.9, "fabric", 6.4, 0.04, 5.6)
+	k.spawn(4.8, 0.1, 4.2, "crate", 0.7)
+	# Feuerstelle mit Baumstämmen
+	for i in 7:
+		var a := TAU * i / 7.0
+		k.box(0.3, 0.2, 0.3, "concrete2", -2.5 + cos(a) * 0.7, 0, sin(a) * 0.7, a)
+	k.cyl(0.1, 0.35, 0.35, 6, "darkWood", -2.5, 0, 0)
+	k.root.add_child(World.steam(Vector3(-2.5, 0.5, 0), 0.5))
+	k.light(-2.5, 0.9, 0)
+	for z in [-1.9, 1.9]:
+		log_piece(k, -2.5, 0.0, z, 1.8, 0.24, 0.0)
+		k.collider(-2.5, z, 0.95, 0.25, 0.0, 0.45)
+	_snowman(k, -5.5, 5.5)
+	# Schlitten
+	for s in [-1, 1]:
+		k.box(0.05, 0.05, 2.0, "metal", -4.0 + s * 0.35, 0.03, -6)
+		k.box(0.05, 0.3, 0.05, "darkWood", -4.0 + s * 0.35, 0.05, -5.4)
+		k.box(0.05, 0.3, 0.05, "darkWood", -4.0 + s * 0.35, 0.05, -6.6)
+	k.box(0.85, 0.06, 1.9, "plank", -4.0, 0.32, -6)
+	k.collider(-4.0, -6, 0.45, 1.0, 0.0, 0.5)
+	k.container(-4.0, 0.7, -6, "Schlitten", "crate", 1, 2)
+	k.box(0.6, 0.35, 0.8, "wood", -4.0, 0.38, -6.2)
+	post_sign(k, ["IGLU-DORF", "BITTE TÜR ZU"], 0.0, "#3a6a8a", -10.0)
+
+
+static func _skihuette(k: Kit, r: RandomNumberGenerator) -> void:
+	var H := 2.8
+	k.box(9.4, 0.08, 8.4, "plank", 0, 0, -6)
+	k.wall("z", -3.0, -9.5, -2.5, H, 0.26, "wallWood", [{"c": -6.0, "w": 1.2, "y0": 0.0, "y1": 2.2}, {"c": -8.2, "w": 1.1, "y0": 1.0, "y1": 2.0}, {"c": -3.8, "w": 1.1, "y0": 1.0, "y1": 2.0}])
+	k.wall("z", 4.2, -9.5, -2.5, H, 0.26, "wallWood", [{"c": -6.0, "w": 2.4, "y0": 1.0, "y1": 2.0}])
+	k.wall("x", -9.5, -3.0, 4.2, H, 0.26, "wallWood")
+	k.wall("x", -2.5, -3.0, 4.2, H, 0.26, "wallWood", [{"c": 1.0, "w": 1.1, "y0": 1.0, "y1": 2.0}])
+	log_corners(k, [Vector2(-3.0, -9.5), Vector2(4.2, -9.5), Vector2(-3.0, -2.5), Vector2(4.2, -2.5)], H)
+	k.gable(9.6, 2.8, 8.6, "white", 0.6, H + 0.1, -6, 0) # verschneites Dach
+	k.gable(9.2, 2.6, 8.4, "darkWood", 0.6, H - 0.02, -6, 0)
+	k.solid(0.8, 6.0, 0.8, "concrete2", 3.0, 0, -8.6)
+	k.root.add_child(World.steam(Vector3(3.0, 6.0, -8.6), 0.6))
+	# Gaststube
+	for z in [-7.6, -4.4]:
+		table(k, 1.2, z)
+		chair(k, 1.2, z - 0.8, 0.0)
+		chair(k, 1.2, z + 0.8, PI)
+	k.solid(0.6, 1.05, 2.6, "darkWood", 3.2, 0, -5.4)
+	fridge(k, 3.7, -3.2, -PI / 2, "Getränkekühlschrank", "fridge")
+	k.container(-2.4, 1.0, -9.0, "Garderobe", "cabinet", 1, 3)
+	k.spawn(1.2, 0.85, -7.6, "fridge", 0.6)
+	# Ski an der Hauswand
+	for i in 5:
+		k.part(0.03, 1.9, 0.10, ["prodA", "prodB", "prodC", "prodD", "brandRed"][i], 0, 0.1, 0, -3.35, -4.9 + i * 0.22, 0.0, 0.0)
+	# Sessellift: Stützen den Hang hinauf, Sessel laufen am Seil um
+	var y := 7.0
+	for z in [1.5, 12.0]:
+		k.solid(0.4, y, 0.4, "metal", 5.0, 0, z)
+		k.box(4.4, 0.25, 0.3, "metal", 5.0, y, z)
+	k.solid(3.4, 2.6, 2.4, "brandYellow", 5.0, 0, 13.2)
+	for s in [-1, 1]:
+		k.box(0.05, 0.05, 10.5, "black", 5.0 + s * 2.0, y + 0.28, 6.75)
+	for i in 4:
+		var c := Node3D.new()
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		Kit.box_into(st, Transform3D(Basis(), Vector3(0, -1.1, -0.3)), 0.06, 2.2, 0.06)
+		Kit.box_into(st, Transform3D(Basis(), Vector3(0, -2.2, 0)), 1.5, 0.08, 0.6)
+		Kit.box_into(st, Transform3D(Basis(Vector3.RIGHT, -0.15), Vector3(0, -1.85, -0.32)), 1.5, 0.6, 0.06)
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = Kit.M["brandRed"]
+		c.add_child(mi)
+		c.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		k.root.add_child(c)
+		var off := i * 5.25
+		k.anims.append(func(_dt: float, t: float) -> void:
+			var u := fposmod(t * 0.8 + off, 21.0)
+			c.position = Vector3(3.0 if u < 10.5 else 7.0, y + 0.28, 1.5 + (u if u < 10.5 else 21.0 - u))
+			c.rotation.y = 0.0 if u < 10.5 else PI)
+	k.model("nat_schneemobil", {"scale": 1.0}, -6.0, 0, 2.5, 0.2, true)
+	crate(k, -1.0, 1.0, 0.2, "Skikiste", "crate")
+	_snowman(k, -8.0, -1.5)
+	post_sign(k, ["SKIHÜTTE", "HEISSE SCHOKOLADE · LIFT"], 6.0, "#8a2a24", -12.0, 3.8)
+	k.light(0.5, 2.4, -6)
+	k.light(-4.0, 2.4, -6)
+
+
+static func _eisfischer(k: Kit, r: RandomNumberGenerator) -> void:
+	# zugefrorener See mit Angellöchern
+	k.cyl(8.5, 8.6, 0.05, 40, "ice", 2, 0.0, 1)
+	k.collider(2, 1, 6.0, 6.0, 0.0, 0.02)
+	for e in [[1.0, 4.5], [4.8, -2.0], [-2.2, -1.2]]:
+		k.cyl(0.36, 0.36, 0.02, 18, "water", e[0], 0.05, e[1])
+		k.cyl(0.02, 0.03, 1.1, 5, "darkWood", e[0] + 0.55, 0.05, e[1])
+		k.part(0.02, 0.02, 0.9, "darkWood", 0, 1.12, 0, e[0] + 0.3, e[1], PI / 2, 0.0)
+		k.cyl(0.004, 0.004, 1.0, 4, "black", e[0], 0.1, e[1])
+		k.solid(0.4, 0.4, 0.4, "paintA", e[0] + 1.1, 0.05, e[1] + 0.3)
+	# zwei Fischerhütten auf Kufen
+	for h in [[4.4, 6.0, "wallBlue"], [6.2, -5.0, "barnRed"]]:
+		var x: float = h[0]
+		var z: float = h[1]
+		k.box(3.0, 0.08, 2.8, "plank", x, 0.0, z)
+		k.wall("z", x - 1.4, z - 1.3, z + 1.3, 2.2, 0.1, h[2], [{"c": z, "w": 0.95, "y0": 0.0, "y1": 1.95}], false)
+		k.wall("z", x + 1.4, z - 1.3, z + 1.3, 2.2, 0.1, h[2], [{"c": z, "w": 0.8, "y0": 1.0, "y1": 1.6}])
+		k.wall("x", z - 1.3, x - 1.4, x + 1.4, 2.2, 0.1, h[2])
+		k.wall("x", z + 1.3, x - 1.4, x + 1.4, 2.2, 0.1, h[2])
+		k.gable(3.4, 0.9, 3.2, "white", x, 2.2, z, 0)
+		k.cyl(0.07, 0.07, 1.4, 8, "darkMetal", x + 0.9, 2.3, z - 0.8)
+	crate(k, 5.0, 6.6, 0.0, "Fischkiste", "fridge")
+	bed(k, 6.6, -5.4)
+	k.container(5.2, 0.6, -4.2, "Angelkiste", "workbench", 1, 3)
+	k.box(0.5, 0.4, 0.7, "brandYellow", 5.2, 0.08, -4.2)
+	k.spawn(4.2, 0.15, 5.4, "crate", 0.6)
+	k.spawn(0.0, 0.1, 1.5, "trash", 0.5)
+	k.model("nat_schneemobil", {"scale": 1.0}, -6.5, 0, -6.0, 2.5, true)
+	post_sign(k, ["EISANGELN", "DÜNNES EIS!"], 6.5, "#2a5a7a", -9.0)
+	k.light(4.4, 1.9, 6.0)
+
+
+# ---------------------------------------------------------------------------
+# Sumpf: Bauten auf Pfählen über dem Wasser (Boden darunter ausgehoben, siehe Shape.SUNK)
+# ---------------------------------------------------------------------------
+# Holzdeck mit Pfählen; Oberkante auf Höhe des Platzes
+static func deck(k: Kit, x0: float, x1: float, z0: float, z1: float, depth: float = 4.0) -> void:
+	k.box(x1 - x0, 0.14, z1 - z0, "plank", (x0 + x1) / 2.0, -0.08, (z0 + z1) / 2.0)
+	k.box(x1 - x0, 0.2, 0.14, "darkWood", (x0 + x1) / 2.0, -0.26, z0 + 0.1)
+	k.box(x1 - x0, 0.2, 0.14, "darkWood", (x0 + x1) / 2.0, -0.26, z1 - 0.1)
+	var nx := maxi(1, roundi((x1 - x0) / 3.5))
+	var nz := maxi(1, roundi((z1 - z0) / 3.5))
+	for i in nx + 1:
+		for j in nz + 1:
+			k.cyl(0.13, 0.15, depth, 8, "darkWood", lerpf(x0 + 0.2, x1 - 0.2, float(i) / nx), -depth - 0.05, lerpf(z0 + 0.2, z1 - 0.2, float(j) / nz))
+
+
+# Geländer aus Pfosten und zwei Stangen
+static func railing(k: Kit, a: Vector2, b: Vector2) -> void:
+	var ln := a.distance_to(b)
+	var m := maxi(1, roundi(ln / 2.0))
+	for i in m + 1:
+		var p := a.lerp(b, float(i) / m)
+		k.box(0.09, 1.05, 0.09, "darkWood", p.x, 0.05, p.y)
+	var c := (a + b) / 2.0
+	var ry := -atan2(b.y - a.y, b.x - a.x)
+	for y in [0.55, 1.05]:
+		k.box(ln, 0.06, 0.07, "darkWood", c.x, y, c.y, ry)
+	k.collider(c.x, c.y, ln / 2.0, 0.06, ry, 1.1)
+
+
+static func _stelzen(k: Kit, r: RandomNumberGenerator) -> void:
+	deck(k, -13.5, -2.0, -1.2, 1.2)
+	deck(k, -2.0, 9.0, -6.0, 6.0)
+	var H := 2.6
+	var m: String = _pick(["wallGreen", "wallWood", "wallBlue"], r)
+	k.wall("z", 0.4, -5.0, 3.0, H, 0.18, m, [{"c": -1.0, "w": 1.1, "y0": 0.0, "y1": 2.1}, {"c": 1.6, "w": 1.0, "y0": 1.0, "y1": 1.9}, {"c": -3.6, "w": 1.0, "y0": 1.0, "y1": 1.9}])
+	k.wall("z", 7.6, -5.0, 3.0, H, 0.18, m, [{"c": -1.0, "w": 1.6, "y0": 1.0, "y1": 1.9}])
+	k.wall("x", -5.0, 0.4, 7.6, H, 0.18, m, [{"c": 4.0, "w": 1.0, "y0": 1.0, "y1": 1.9}])
+	k.wall("x", 3.0, 0.4, 7.6, H, 0.18, m, [{"c": 5.0, "w": 1.0, "y0": 1.0, "y1": 1.9}])
+	k.gable(8.8, 1.9, 9.4, "roofTin", 3.6, H, -1.0, 0)
+	k.part(2.6, 0.06, 8.4, "roofTin", -1.0, H - 0.15, -1.0, 0, 0, 0, 0.0)
+	for z in [-5.0, 3.0]:
+		k.box(0.12, H - 0.1, 0.12, "darkWood", -1.8, 0, z)
+	railing(k, Vector2(-1.9, 1.4), Vector2(-1.9, 5.9))
+	railing(k, Vector2(-1.9, -1.4), Vector2(-1.9, -5.9))
+	railing(k, Vector2(-1.9, 5.9), Vector2(8.9, 5.9))
+	bed(k, 6.0, -3.8)
+	table(k, 3.0, 1.6)
+	chair(k, 3.0, 0.8, 0.0)
+	fridge(k, 6.9, 2.3, -PI / 2)
+	k.container(1.2, 1.0, -4.4, "Anrichte", "cabinet", 1, 3)
+	k.box(1.2, 0.9, 0.5, "wood", 1.2, 0.05, -4.5)
+	chair(k, -1.0, 2.4, -PI / 2)
+	crate(k, 7.8, 4.8, 0.2, "Reusenkiste", "crate")
+	k.spawn(3.0, 0.85, 1.6, "fridge", 0.6)
+	k.spawn(4.0, 0.1, 4.6, "trash", 0.5)
+	k.model("nat_boot", {"scale": 1.0}, -4.6, -1.62, 4.0, 0.3, false)
+	k.light(3.6, 2.3, -1.0)
+	k.light(-1.4, 2.2, 0.0)
+
+
+static func _bootsverleih(k: Kit, r: RandomNumberGenerator) -> void:
+	deck(k, -14.5, 0.0, -1.4, 1.4)
+	deck(k, 0.0, 6.5, -7.0, 7.0)
+	deck(k, 6.5, 12.0, -7.0, -5.0)
+	deck(k, 6.5, 12.0, 5.0, 7.0)
+	var H := 2.5
+	k.wall("z", 1.6, -5.6, -1.0, H, 0.14, "barnRed", [{"c": -3.4, "w": 2.0, "y0": 1.0, "y1": 2.0}], false)
+	k.wall("z", 5.6, -5.6, -1.0, H, 0.14, "barnRed")
+	k.wall("x", -5.6, 1.6, 5.6, H, 0.14, "barnRed")
+	k.wall("x", -1.0, 1.6, 5.6, H, 0.14, "barnRed", [{"c": 3.6, "w": 1.1, "y0": 0.0, "y1": 2.0}], false)
+	k.box(5.0, 0.14, 5.6, "roofTin", 3.6, H, -3.3)
+	k.box(0.5, 0.08, 2.2, "wood", 1.4, 0.95, -3.4)
+	k.container(5.0, 1.0, -4.8, "Spind", "cabinet", 1, 3)
+	workbench(k, 5.0, -2.4, 0.0, "Bootswerkstatt")
+	if r.randf() < 0.6:
+		k.interact(2.0, 1.1, -3.4, {"kind": "shop", "label": "Kasse (Selbstbedienung)"})
+	# Rettungsringe und Paddel
+	for z in [-4.8, -2.0]:
+		var t := TorusMesh.new()
+		t.inner_radius = 0.22
+		t.outer_radius = 0.38
+		k.mesh(t, "brandRed", Transform3D(Basis(Vector3(0, 0, 1), PI / 2.0), Vector3(1.45, 1.6, z)))
+	# Boote im Wasser
+	k.model("nat_sumpfboot", {"scale": 1.0}, 9.4, -1.72, 0.0, 0.2, true)
+	k.model("nat_boot", {"scale": 1.0}, 9.0, -1.62, 3.0, 1.4, false)
+	k.model("nat_boot", {"scale": 1.0}, 9.2, -1.62, -3.4, 1.7, false)
+	railing(k, Vector2(0.1, 1.6), Vector2(0.1, 6.9))
+	railing(k, Vector2(0.1, -1.6), Vector2(0.1, -6.9))
+	barrel(k, 5.8, 4.4, "darkMetal")
+	crate(k, 4.4, 5.6, 0.3, "Schwimmwesten", "crate")
+	k.solid(1.6, 0.45, 0.5, "darkWood", 2.0, 0, 5.8)
+	k.spawn(2.0, 0.55, 5.8, "trash", 0.6)
+	k.spawn(3.4, 0.1, -2.0, "crate", 0.6)
+	k.box(0.12, 3.6, 0.12, "darkWood", -11.0, -0.2, -1.6)
+	k.box(0.12, 3.6, 0.12, "darkWood", -11.0, -0.2, -4.0)
+	k.sign_text(["BOOTSVERLEIH", "ACHTUNG KROKODILE"], 3.2, 1.2, -11.1, 2.6, -2.8, -PI / 2, {"bg": "#2f4a22"})
+	k.light(3.6, 2.2, -3.3)
+	k.light(1.0, 2.2, 0.0)
+
+
+static func _anleger(k: Kit, r: RandomNumberGenerator) -> void:
+	deck(k, -13.0, 7.0, -1.1, 1.1)
+	deck(k, 3.0, 7.0, -5.0, 5.0)
+	k.model("nat_boot", {"scale": 1.0}, 0.0, -1.95, 2.8, 1.35, false)
+	k.model("nat_krokodil", {"scale": 1.0}, 8.6, -2.05, 1.5, 0.4, false)
+	k.model("nat_krokodil", {"scale": 0.85}, -4.0, -2.0, -3.4, -1.0, false)
+	k.solid(1.8, 0.45, 0.5, "darkWood", 5.0, 0, -4.4)
+	crate(k, 6.2, 3.8, 0.2, "Angelkiste", "crate")
+	barrel(k, 3.8, 4.2, "rust")
+	# Laterne
+	k.solid(0.14, 3.0, 0.14, "darkWood", 3.3, 0, -1.4)
+	k.box(0.7, 0.08, 0.08, "darkWood", 3.6, 2.9, -1.4)
+	k.box(0.22, 0.3, 0.22, "lamp", 3.9, 2.55, -1.4)
+	k.light(3.9, 2.5, -1.4)
+	# Reusen
+	for z in [-2.6, -3.4]:
+		k.cyl(0.3, 0.35, 0.5, 10, "hay", 6.3, 0.06, z)
+	k.container(6.3, 0.6, -3.0, "Fischreuse", "fridge", 1, 2)
+	k.spawn(5.0, 0.55, -4.4, "trash", 0.7)
+	k.spawn(4.4, 0.1, 2.4, "crate", 0.6)
+	k.sign_text(["BADEN", "VERBOTEN"], 1.6, 0.9, 6.92, 1.2, 0.0, -PI / 2, {"bg": "#8a2a1a"})
+	k.box(0.08, 1.7, 0.08, "darkWood", 7.0, 0, 0)
+
+
+static func _tempel(k: Kit, r: RandomNumberGenerator) -> void:
+	# überwucherte Stufenpyramide mit Kammer
+	for i in 4:
+		var w := 15.0 - i * 3.0
+		k.solid(w, 0.42, w, "mossstone", 3.0, i * 0.42, 0)
+	var Y := 1.68
+	# Rampe zur Straße hin, damit man ohne Springen hinaufkommt
+	var ramp := Transform3D(Basis(Vector3(0, 0, 1), atan2(Y, 6.0)), Vector3(-2.9, Y / 2.0 - 0.09, 0))
+	Kit.box_into(k._st("concrete2"), ramp, 6.4, 0.2, 2.4)
+	var cs := CollisionShape3D.new()
+	var shp := BoxShape3D.new()
+	shp.size = Vector3(6.4, 0.2, 2.4)
+	cs.shape = shp
+	cs.transform = ramp
+	k.body.add_child(cs)
+	for z in [-2.2, 2.2]:
+		for x in [0.6, 5.4]:
+			k.solid(0.9, 3.0, 0.9, "mossstone", x, Y, z)
+			k.box(1.15, 0.3, 1.15, "mossstone", x, Y + 3.0, z)
+	k.solid(0.6, 3.0, 4.0, "mossstone", 5.6, Y, 0)
+	k.box(7.0, 0.5, 6.4, "mossstone", 3.0, Y + 3.3, 0)
+	k.box(5.0, 0.6, 4.6, "mossstone", 3.0, Y + 3.8, 0)
+	k.box(3.0, 0.7, 2.8, "mossstone", 3.0, Y + 4.4, 0)
+	# Altar mit Truhe
+	k.solid(1.0, 0.9, 1.8, "concrete2", 4.4, Y, 0)
+	k.container(4.0, Y + 1.0, 0, "Steintruhe", "crate", 2, 4)
+	k.box(0.5, 0.35, 0.7, "brandYellow", 4.4, Y + 0.9, 0)
+	k.box(0.14, 0.14, 0.14, "lamp", 4.4, Y + 1.25, 0)
+	k.light(3.0, Y + 1.8, 0)
+	# Säulen, manche umgestürzt, und Köpfe am Weg
+	for e in [[-6.5, -8.0, 1.0], [-6.5, 8.0, 0.55], [10.5, -9.0, 0.7], [11.0, 9.5, 1.0]]:
+		k.cyl(0.42, 0.5, 4.2 * e[2], 10, "mossstone", e[0], 0, e[1])
+		k.circle(e[0], e[1], 0.55, 4.0 * e[2])
+	Kit.cyl_into(k._st("mossstone"), Transform3D(Basis(Vector3(0, 1, 0), 0.5) * Basis(Vector3(1, 0, 0), PI / 2.0), Vector3(-7.0, 0.4, 4.8)), 0.42, 0.46, 3.4, 10)
+	k.collider(-7.0, 4.8, 0.5, 1.7, 0.5, 0.8)
+	for z in [-2.6, 2.6]: # steinerne Wächterköpfe
+		k.solid(1.1, 1.7, 1.1, "mossstone", -7.4, 0, z)
+		k.box(0.3, 0.6, 0.3, "mossstone", -8.0, 0.65, z)
+		for s in [-1, 1]:
+			k.box(0.1, 0.2, 0.26, "black", -7.94, 1.15, z + s * 0.28)
+		k.box(0.1, 0.12, 0.7, "black", -7.94, 0.35, z)
+	for e in [[-5.2, 9.5, 1.6], [9.5, 6.0, 1.3], [-4.8, -5.8, 1.1]]:
+		var o := k.model("fern_02", {"height": e[2] * 0.6}, e[0], 0, e[1], e[2], false)
+		if o == null:
+			break
+	k.model("nat_schilf", {"scale": 1.0}, 11.5, 0, 2.0, 0.0, false)
+	k.model("nat_krokodil", {"scale": 1.0}, -6.0, 0, -11.0, 1.2, false)
+	k.spawn(1.4, Y + 0.1, 0.8, "crate", 0.8)
+	k.spawn(-4.0, 0.1, 5.5, "trash", 0.4)
+	k.spawn(9.5, 0.1, -4.0, "workbench", 0.4)
+
+
+# ---------------------------------------------------------------------------
+# Küste
+# ---------------------------------------------------------------------------
+static func _leuchtturm(k: Kit, r: RandomNumberGenerator) -> void:
+	k.model("nat_leuchtturm", {"scale": 1.0}, 6.0, -1.0, -5.0, 0.0, false)
+	k.circle(6.0, -5.0, 3.0, 17.0)
+	# kreisendes Licht: zwei blasse Kegel
+	var beam := Node3D.new()
+	beam.position = Vector3(6.0, 18.4, -5.0)
+	beam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bm.albedo_color = Color(1.0, 0.92, 0.7, 0.05)
+	for s in [-1, 1]:
+		var c := CylinderMesh.new()
+		c.top_radius = 0.3
+		c.bottom_radius = 5.0
+		c.height = 60.0
+		c.cap_top = false
+		c.cap_bottom = false
+		var mi := MeshInstance3D.new()
+		mi.mesh = c
+		mi.material_override = bm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.transform = Transform3D(Basis(Vector3(0, 0, 1), s * PI / 2.0), Vector3(s * 30.5, 0, 0))
+		beam.add_child(mi)
+	k.root.add_child(beam)
+	k.anims.append(func(_dt: float, t: float) -> void: beam.rotation.y = t * 0.7)
+	k.light(6.0, 18.0, -5.0)
+	# Wärterhaus
+	var H := 2.6
+	k.box(6.4, 0.08, 6.4, "woodFloor", 3.5, 0, 6)
+	k.wall("z", 0.5, 3, 9, H, 0.2, "white", [{"c": 6.0, "w": 1.1, "y0": 0.0, "y1": 2.1}, {"c": 4.0, "w": 0.9, "y0": 1.0, "y1": 1.9}, {"c": 8.0, "w": 0.9, "y0": 1.0, "y1": 1.9}])
+	k.wall("z", 6.5, 3, 9, H, 0.2, "white", [{"c": 6.0, "w": 1.4, "y0": 1.0, "y1": 1.9}])
+	k.wall("x", 3, 0.5, 6.5, H, 0.2, "white")
+	k.wall("x", 9, 0.5, 6.5, H, 0.2, "white", [{"c": 3.5, "w": 1.0, "y0": 1.0, "y1": 1.9}])
+	k.gable(7.2, 2.0, 7.2, "roofRed", 3.5, H, 6, 0)
+	bed(k, 5.2, 4.2)
+	table(k, 4.6, 7.6)
+	chair(k, 4.6, 6.8, 0.0)
+	k.container(1.2, 1.0, 8.4, "Seekiste", "cabinet", 1, 3)
+	k.box(0.7, 0.5, 1.0, "darkWood", 1.2, 0.08, 8.4)
+	k.spawn(4.6, 0.85, 7.6, "crate", 0.7)
+	k.model("nat_boot", {"scale": 1.0}, -2.6, 0.0, 9.5, 0.6, true)
+	crate(k, 0.8, -0.5, 0.3, "Werkzeugkiste", "workbench")
+	barrel(k, 9.6, 2.0, "darkMetal")
+	k.spawn(9.0, 0.1, -9.0, "trash", 0.5)
+	post_sign(k, ["LEUCHTTURM", "KAP ENDLOS"], -8.5, "#8a2a24", -8.5)
+	k.light(3.5, 2.3, 6)
+
+
+static func _strandbar(k: Kit, r: RandomNumberGenerator) -> void:
+	# runde Bar mit Strohdach
+	k.cyl(4.6, 4.7, 0.10, 24, "plank", 1.5, 0, -3)
+	k.collider(1.5, -3, 3.3, 3.3, 0.0, 0.10)
+	for i in 6:
+		var a := TAU * i / 6.0 + 0.3
+		k.solid(0.18, 3.0, 0.18, "darkWood", 1.5 + cos(a) * 3.6, 0, -3 + sin(a) * 3.6)
+	k.cone(5.4, 2.4, 20, "thatch", 1.5, 4.0, -3)
+	k.cyl(5.4, 5.6, 0.25, 20, "thatch", 1.5, 2.65, -3)
+	# Tresen
+	k.solid(0.6, 1.1, 3.8, "wood", 0.0, 0, -3)
+	k.box(0.85, 0.07, 4.1, "plank", 0.0, 1.1, -3)
+	k.solid(2.4, 1.1, 0.6, "wood", 1.4, 0, -4.8)
+	for z in [-4.4, -3.4, -2.4, -1.4]:
+		k.cyl(0.2, 0.2, 0.08, 10, "brandRed", -1.1, 0.75, z)
+		k.cyl(0.04, 0.05, 0.75, 6, "darkMetal", -1.1, 0.05, z)
+	fridge(k, 3.6, -2.0, -PI / 2, "Bar-Kühlschrank", "fridge")
+	k.container(1.4, 1.2, -4.7, "Barschrank", "fridge", 1, 3)
+	if r.randf() < 0.7:
+		k.interact(0.2, 1.2, -2.2, {"kind": "shop", "label": "Getränke an der Bar", "vending": true})
+	k.spawn(0.0, 1.25, -3.8, "fridge", 0.7)
+	# Sonnenschirme und Liegen zum Meer hin
+	for e in [[7.5, 3.0], [8.5, 7.0], [7.0, -9.0]]:
+		k.brk_begin()
+		k.model("nat_schirm", {"scale": 1.0}, e[0], 0, e[1], r.randf() * TAU, false)
+		k.circle(e[0], e[1], 0.08, 2.0)
+		k.brk_end("sign", [[e[0], e[1]]], 0.2, 2.2)
+		for s in [-1, 1]:
+			k.model("nat_liege", {"scale": 1.0}, e[0] + 0.3, 0, e[1] + s * 1.0, -PI / 2, true)
+	k.spawn(8.0, 0.5, 4.0, "trash", 0.6)
+	k.model("nat_palme_c", {"scale": 1.0}, -3.0, 0, 5.0, 0.4, false)
+	k.circle(-3.0, 5.0, 0.3, 5.0)
+	k.model("nat_palme_a", {"scale": 1.0}, 4.5, 0, 10.0, 1.4, false)
+	k.circle(3.8, 10.0, 0.3, 5.0)
+	# Surfbretter
+	for i in 3:
+		k.part(0.08, 2.1, 0.5, ["prodB", "prodC", "prodA"][i], 0, 0, 0, 5.6, -5.6 + i * 0.65, 0.0, 0.05)
+	crate(k, 4.8, 0.6, 0.2, "Strandkiste", "crate")
+	trash_bin(k, -3.4, -6.5)
+	post_sign(k, ["STRANDBAR", "KOKOSNUSS · EIS · SCHATTEN"], 8.0, "#1f7a80", -8.5, 4.0)
+	k.light(1.5, 2.4, -3)
+
+
+static func _pier(k: Kit, r: RandomNumberGenerator) -> void:
+	# langer Steg weit ins Meer hinaus
+	deck(k, -4.0, 40.0, -1.6, 1.6, 7.0)
+	deck(k, 40.0, 72.0, -1.6, 1.6, 13.0)
+	deck(k, 72.0, 84.0, -6.0, 6.0, 14.0)
+	for s in [-1.0, 1.0]:
+		railing(k, Vector2(12.0, s * 1.5), Vector2(72.0, s * 1.5))
+		railing(k, Vector2(72.1, s * 1.6), Vector2(72.1, s * 5.9))
+		railing(k, Vector2(72.1, s * 5.9), Vector2(83.9, s * 5.9))
+	railing(k, Vector2(83.9, -5.9), Vector2(83.9, 5.9))
+	# Angelpavillon am Ende
+	k.wall("z", 80.6, -4.4, 0.0, 2.5, 0.12, "wallBlue", [{"c": -2.2, "w": 1.4, "y0": 1.0, "y1": 1.9}])
+	k.wall("x", -4.4, 76.6, 80.6, 2.5, 0.12, "wallBlue")
+	k.wall("x", 0.0, 76.6, 80.6, 2.5, 0.12, "wallBlue", [{"c": 77.8, "w": 1.1, "y0": 0.0, "y1": 2.0}], false)
+	k.wall("z", 76.6, -4.4, 0.0, 2.5, 0.12, "wallBlue", [{"c": -2.2, "w": 1.0, "y0": 1.0, "y1": 1.9}])
+	k.gable(5.0, 1.3, 5.2, "roofRed", 78.6, 2.5, -2.2, 0)
+	k.container(80.0, 1.0, -3.8, "Köderschrank", "fridge", 1, 3)
+	k.container(77.2, 1.0, -3.8, "Netzkiste", "crate", 2, 4)
+	k.box(0.8, 0.8, 0.8, "plank", 77.2, 0.06, -3.8)
+	k.solid(1.8, 0.45, 0.5, "darkWood", 79.0, 0, 5.0)
+	k.spawn(79.0, 0.55, 5.0, "crate", 0.8)
+	k.spawn(82.5, 0.1, -5.0, "workbench", 0.6)
+	k.spawn(74.0, 0.1, 3.0, "trash", 0.6)
+	var x := 16.0
+	while x < 72.0: # Laternen
+		k.box(0.09, 2.6, 0.09, "darkMetal", x, 0.05, -1.5)
+		k.box(0.2, 0.26, 0.2, "lamp", x, 2.6, -1.5)
+		x += 14.0
+	k.light(30, 2.5, -1.2)
+	k.light(58, 2.5, -1.2)
+	k.light(78.5, 2.2, -2.2)
+	# am Strand: Kiosk
+	k.solid(2.6, 2.4, 2.6, "wallYellow", -1.5, 0, 6.5)
+	k.box(3.4, 0.12, 3.6, "brandRed", -1.8, 2.4, 6.5)
+	k.box(0.1, 0.8, 1.6, "black", -2.83, 1.1, 6.5)
+	k.interact(-3.0, 1.2, 6.5, {"kind": "shop", "label": "Kiosk", "vending": true})
+	k.model("nat_boot", {"scale": 1.0}, 7.0, 0, -6.0, 0.8, true)
+	trash_bin(k, -3.0, 3.6)
+	post_sign(k, ["SEEBRÜCKE", "ANGELN ERLAUBT"], -6.5, "#1f5a80", -6.5)
+
+
+static func _schiffswrack(k: Kit, r: RandomNumberGenerator) -> void:
+	# der Frachter liegt schräg in der Brandung
+	var o := k.model("nat_schiff", {"scale": 1.0}, 30.0, -4.0, 2.0, 0.25, false)
+	if o:
+		o.rotation.z = 0.20
+		o.rotation.x = -0.05
+	k.collider(30.0, 2.0, 3.3, 12.0, 0.25, 4.0)
+	# Strandgut
+	crate(k, 6.0, -8.0, 0.4, "Angespülte Kiste", "crate")
+	crate(k, 7.6, -5.8, -0.5, "Angespülte Kiste", "cabinet")
+	crate(k, 8.8, 9.0, 1.1, "Angespülte Kiste", "fridge")
+	for e in [[4.0, 3.0], [9.5, 1.0], [5.2, 11.0], [2.0, -12.0]]:
+		barrel(k, e[0], e[1], "rust" if r.randf() < 0.6 else "darkMetal")
+	k.solid(6.0, 2.4, 2.4, "paintA", 5.0, -0.25, -13.2, 0.25) # Seecontainer
+	k.container(1.9, 1.0, -12.4, "Seecontainer", "workbench", 1, 3)
+	for i in 6:
+		k.part(0.25, 0.06, 2.2, "darkWood", 0, 0.02, 0, 2.0 + r.randf() * 8.0, -3.0 + r.randf() * 14.0, r.randf() * TAU, 0.0)
+	# Rettungsboot mit Lager
+	k.model("nat_boot", {"scale": 1.2}, -2.0, 0, 6.0, 0.5, true)
+	k.gable(2.4, 1.5, 2.8, "fabric", -3.0, 0.02, -2.5, 0)
+	k.interact(-3.0, 0.6, -2.5, {"kind": "bed", "label": "Schlaflager"})
+	k.spawn(-1.0, 0.1, -4.5, "crate", 0.7)
+	k.spawn(7.0, 0.1, 5.0, "crate", 0.6)
+	k.spawn(3.0, 0.1, 8.0, "trash", 0.6)
+	k.light(-1.5, 1.2, -1.0)
+
+
+static func _strandhaus(k: Kit, r: RandomNumberGenerator) -> void:
+	var H := 2.7
+	var m: String = _pick(["wallBlue", "wallYellow", "white", "wallGreen"], r)
+	k.box(8.4, 0.1, 9.4, "plank", 2.6, 0, -1)
+	k.wall("z", 0.0, -5, 3, H, 0.2, m, [{"c": -1.0, "w": 1.2, "y0": 0.0, "y1": 2.1}, {"c": 1.4, "w": 1.4, "y0": 0.9, "y1": 2.0}, {"c": -3.4, "w": 1.4, "y0": 0.9, "y1": 2.0}])
+	k.wall("z", 6.6, -5, 3, H, 0.2, m, [{"c": -1.0, "w": 3.0, "y0": 0.9, "y1": 2.1}])
+	k.wall("x", -5, 0.0, 6.6, H, 0.2, m, [{"c": 3.3, "w": 1.2, "y0": 0.9, "y1": 2.0}])
+	k.wall("x", 3, 0.0, 6.6, H, 0.2, m)
+	for z in [-5.0, 3.0]:
+		for x in [0.0, 6.6]:
+			k.box(0.26, H, 0.26, "white", x, 0, z)
+	k.gable(8.0, 2.0, 9.6, "roofRed" if r.randf() < 0.5 else "roofTin", 3.3, H, -1, 0)
+	# Veranda
+	for z in [-5.3, -2.4, 0.4, 3.3]:
+		k.box(0.12, H - 0.2, 0.12, "white", -1.4, 0, z)
+	k.box(2.0, 0.08, 9.4, "white", -0.6, H - 0.25, -1)
+	chair(k, -0.8, 1.6, -PI / 2)
+	bed(k, 5.2, -3.8)
+	table(k, 3.0, 1.4)
+	chair(k, 3.0, 0.6, 0.0)
+	chair(k, 3.0, 2.2, PI)
+	fridge(k, 5.9, 2.4, -PI / 2)
+	k.container(0.8, 1.0, -4.4, "Kommode", "cabinet", 1, 3)
+	k.box(1.2, 0.85, 0.5, "white", 0.8, 0.08, -4.6)
+	k.spawn(3.0, 0.85, 1.4, "fridge", 0.6)
+	# Garten
+	k.model("nat_palme_b", {"scale": 0.9}, -4.0, 0, 6.5, 2.0, false)
+	k.circle(-4.8, 6.0, 0.3, 5.0)
+	for i in 2:
+		k.part(0.08, 2.1, 0.5, ["prodC", "prodD"][i], 0, 0, 0, -0.3, 4.0 + i * 0.7, 0.0, 0.04)
+	k.model("nat_liege", {"scale": 1.0}, 3.0, 0, 6.5, 0.6, true)
+	trash_bin(k, -3.0, -4.5)
+	if r.randf() < 0.5:
+		crate(k, 7.8, -4.0, 0.2, "Gartenkiste", "workbench")
+	k.spawn(8.0, 0.1, 4.0, "trash", 0.4)
+	k.light(3.3, 2.4, -1)
+	k.light(-0.8, 2.1, -1)
