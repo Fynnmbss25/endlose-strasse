@@ -15,6 +15,8 @@ var player: Player
 var audio: Synth
 var item_mgr: ItemManager
 var ui: GameUI
+var net: Net
+var riding := false # Mehrspieler: sitzt als Beifahrer im Auto
 var cam: Camera3D
 var heat: MeshInstance3D
 var heat_mat: ShaderMaterial
@@ -87,6 +89,10 @@ func _ready() -> void:
 		var kv: PackedStringArray = a.split("=")
 		test[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	Kit.init_materials()
+	net = Net.new()
+	net.name = "Net"
+	net.g = self
+	add_child(net)
 	# alle Modelle beim Laden vorbereiten, damit es später beim Fahren nicht ruckelt
 	for dir in ["res://kenney", "res://models"]:
 		for f in DirAccess.get_files_at(dir):
@@ -157,6 +163,14 @@ func _ready() -> void:
 	Gfx.load_settings()
 	if test.has("gfx"):
 		Gfx.set_preset(int(test.gfx))
+	# Einzelne Grafikschalter für Messungen, z. B. -- gfx=2 ssao=0 aa=0 heat=0
+	if test.has("ssao"): Gfx.ssao = test.ssao == "1"
+	if test.has("heat"): Gfx.heat = test.heat == "1"
+	if test.has("glow"): Gfx.glow = test.glow == "1"
+	if test.has("clouds"): Gfx.clouds = test.clouds == "1"
+	if test.has("dust"): Gfx.dust = test.dust == "1"
+	if test.has("aa"): Gfx.aa = int(test.aa)
+	if test.has("shadows"): Gfx.shadows = int(test.shadows)
 	Gfx.apply(get_viewport(), sky)
 
 	if test.has("seed"):
@@ -246,6 +260,12 @@ func danger() -> float:
 	return clampf(odometer / 1000.0 / (DANGER_KM * (0.6 if hardcore else 1.0)), 0.0, 1.0)
 
 
+# Gefahr an einer Stelle der Straße: bestimmt Beute und Fundfahrzeuge. Hängt nur vom Ort ab,
+# damit im Mehrspieler alle dasselbe finden
+func danger_at(z: float) -> float:
+	return clampf(-z / 1000.0 / (DANGER_KM * (0.6 if hardcore else 1.0)), 0.0, 1.0)
+
+
 # Gefahrenstufe 1 bis 10
 func stage() -> int:
 	return 1 + int(danger() * 9.0)
@@ -317,6 +337,10 @@ func _begin() -> void:
 	state = "play"
 	ui.start_menu.visible = false
 	ui.hud.visible = true
+	if net.active and not net.is_host:
+		ui.show_hint("Du bist bei %s dabei. Tab = Inventar, Esc = Menü" % net.names.get(1, "?"), 6)
+		goto_friend(1)
+		return
 	if mode == "car":
 		car.engine_on = true
 		ui.show_hint("Gute Fahrt! Die erste Tankstelle kommt gleich. E = Aussteigen, Tab = Inventar", 7)
@@ -334,10 +358,14 @@ func set_paused(p: bool) -> void:
 
 func quit_game() -> void:
 	save_game()
+	await net.say_goodbye()
 	get_tree().quit()
 
 
 func restart_after_death() -> void:
+	if net.active:
+		_wake_up()
+		return
 	ui.dead_menu.visible = false
 	audio.set_paused(false)
 	var hc := hardcore
@@ -347,7 +375,45 @@ func restart_after_death() -> void:
 	autostart = true
 
 
+# Mehrspieler: nach dem Umkippen geht es bei einem Mitspieler weiter, ohne den Rucksack
+func _wake_up() -> void:
+	ui.dead_menu.visible = false
+	ui.hud.visible = true
+	audio.set_paused(false)
+	survival.reset()
+	survival.health = 50.0
+	survival.food = 45.0
+	survival.water = 45.0
+	survival.energy = 55.0
+	state = "play"
+	goto_friend(0)
+
+
+func _die_in_net(reason: String) -> void:
+	state = "dead"
+	ui.close()
+	if sleeping >= 0.0:
+		sleeping = -1.0
+	net.set_sleep(false)
+	if mode == "car":
+		_leave_car()
+	for it in backpack.items.duplicate():
+		var a := randf() * TAU
+		_net_drop(it, player.global_position + Vector3(0, 1.0, 0), Vector3(cos(a) * 1.5, 1.5, sin(a) * 1.5))
+	backpack.items.clear()
+	ui.dead_reason.text = reason
+	ui.dead_stats.text = "Deine Mitspieler fahren weiter. Dein Rucksack liegt dort, wo du umgekippt bist. Du kannst bei einem Mitspieler wieder aufwachen."
+	ui.btn_dead.text = "Wieder aufwachen"
+	ui.dead_menu.visible = true
+	ui.hud.visible = false
+	audio.set_paused(true)
+
+
 func die(reason: String) -> void:
+	if net.active:
+		_die_in_net(reason)
+		return
+	ui.btn_dead.text = "Neue Fahrt beginnen"
 	state = "dead"
 	if FileAccess.file_exists(SAVE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
@@ -365,6 +431,9 @@ func _yaw_of(b: Basis) -> float:
 
 
 func save_game() -> void:
+	if net.active and not net.is_host:
+		net._send_record() # Gäste: der Stand liegt beim Gastgeber, der eigene Spielstand bleibt unberührt
+		return
 	if state == "dead" or test.has("seed") or loading:
 		return
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -388,6 +457,7 @@ func _save_dict() -> Dictionary:
 		"player": {"x": player.global_position.x, "z": player.global_position.z, "yaw": cam_yaw},
 		"backpack": backpack.items, "trunk": trunk.items, "taken": taken.keys(), "containers": containers,
 		"dropped": item_mgr.dropped_list(), "radio": audio.radio_on, "radio_station": audio.station, "radio_volume": audio.volume_i,
+		"players": net.records,
 	}
 
 
@@ -398,6 +468,7 @@ func load_game() -> bool:
 	if typeof(data) != TYPE_DICTIONARY or int(data.get("v", 0)) != 3:
 		return false
 	_apply_save(data)
+	net.records = data.get("players", {})
 	return true
 
 
@@ -449,7 +520,7 @@ func _on_site_built(site: Dictionary) -> void:
 		var r := RandomNumberGenerator.new()
 		r.seed = ("%s:%d" % [sp.id, Shape.seed_value]).hash() + 1
 		# weiter draußen (und im Hardcore) liegt weniger herum
-		if r.randf() > sp.chance * hard_mul(-0.65, 0.6):
+		if r.randf() > sp.chance * (1.0 - 0.65 * danger_at(sp.z)) * (0.6 if hardcore else 1.0):
 			continue
 		var got := Items.roll_loot(sp.table, sp.id, 1, 1, Items.loot_luck(sp.z))
 		if got.size() > 0:
@@ -485,6 +556,7 @@ func _make_vehicle(type: String, vid: String) -> Car:
 	var v := Car.new()
 	v.type = type
 	v.vid = vid
+	v.remote = net.is_remote(vid)
 	add_child(v)
 	vehicles[vid] = v
 	return v
@@ -524,9 +596,9 @@ func _vehicle_def(i: int) -> Dictionary:
 	var tires := []
 	for k in 4:
 		tires.append(0.0 if r.randf() < 0.08 else 25.0 + r.randf() * 75.0)
-	var loot := Items.roll_loot("wreck", "v%d" % i, 1, 2, Items.loot_luck(z)) if r.randf() > 0.15 + 0.45 * danger() + (0.2 if hardcore else 0.0) else []
+	var loot := Items.roll_loot("wreck", "v%d" % i, 1, 2, Items.loot_luck(z)) if r.randf() > 0.15 + 0.45 * danger_at(z) + (0.2 if hardcore else 0.0) else []
 	# je gefährlicher die Strecke, desto leerer die Tanks der Fundfahrzeuge
-	var fuel_left := (0.5 + r.randf() * 5.5) * hard_mul(-0.7, 0.6)
+	var fuel_left := (0.5 + r.randf() * 5.5) * (1.0 - 0.7 * danger_at(z)) * (0.6 if hardcore else 1.0)
 	return {"id": "v%d" % i, "type": type, "x": x, "z": z, "yaw": yaw,
 		"fuel": roundf(fuel_left * 10.0) / 10.0, "engine": roundf(35.0 + r.randf() * 50.0),
 		"tires": tires, "lights": false, "upgrades": {}, "trunk": loot}
@@ -609,6 +681,8 @@ func buy_car(type: String, trade_in: bool, deal: Dictionary) -> String:
 	if trade_in:
 		if not can_trade_in(deal):
 			return "Dein Fahrzeug steht zu weit weg"
+		if net.active and net.occupied(old.vid):
+			return "In deinem Fahrzeug sitzt noch jemand"
 		price -= old.trade_value()
 	if money < price:
 		return "Nicht genug Geld"
@@ -631,6 +705,9 @@ func buy_car(type: String, trade_in: bool, deal: Dictionary) -> String:
 		_focus_vehicle(v)
 	last_car_pos = v.global_position
 	money -= price
+	net.send_vehicle(v, true, true)
+	if trade_in:
+		net._send("vehgone", [old.vid, v.vid])
 	audio.play("cash")
 	ui.show_hint("Gekauft: %s. Er steht vollgetankt auf dem Abholplatz." % v.display_name(), 4)
 	save_game()
@@ -666,7 +743,8 @@ func give_item(it: Dictionary, to_trunk_if_full: bool) -> bool:
 		return true
 	if backpack.add(it):
 		return true
-	if to_trunk_if_full and player.global_position.distance_to(car.global_position) < 12 and trunk.add(it):
+	if to_trunk_if_full and player.global_position.distance_to(car.global_position) < 12 and not _trunk_busy() and trunk.add(it):
+		net.send_vehicle(car, true, false)
 		ui.show_hint("Rucksack voll: in den Kofferraum gelegt", 2.5)
 		return true
 	ui.show_hint("Der Rucksack ist voll", 2)
@@ -738,6 +816,7 @@ func pour_jerry(it: Dictionary) -> void:
 		return
 	car.fuel += liters
 	it.fill = roundf((it.fill - liters) * 10.0) / 10.0
+	net.send_vehicle(car, false, false)
 	audio.play("pour")
 	ui.show_hint("%.1f L eingefüllt. Tank: %.1f L" % [liters, car.fuel], 3)
 
@@ -749,6 +828,7 @@ func repair_engine(it: Dictionary) -> void:
 	var was_leak := car.leak
 	car.leak = false
 	car.engine = minf(100.0, car.engine + 45.0)
+	net.send_vehicle(car, false, false)
 	backpack.remove(it)
 	audio.play("tool")
 	ui.show_hint("Motor repariert: %d %%%s" % [roundi(car.engine), ", Spritleck abgedichtet" if was_leak else ""], 3)
@@ -759,6 +839,7 @@ func change_tire(it: Dictionary, wheel: int) -> void:
 		ui.show_hint("Der Reifen ist noch gut", 2)
 		return
 	car.tires[wheel] = 100.0
+	net.send_vehicle(car, false, false)
 	backpack.remove(it)
 	backpack.add({"type": "scrap"})
 	audio.play("tool")
@@ -767,7 +848,7 @@ func change_tire(it: Dictionary, wheel: int) -> void:
 
 func drop_item(it: Dictionary) -> void:
 	var f := Vector3(-sin(cam_yaw), 0, -cos(cam_yaw))
-	item_mgr.drop(it, player.global_position + f * 0.6 + Vector3(0, 1.2, 0), f * 2.2 + Vector3(0, 1.5, 0))
+	_net_drop(it, player.global_position + f * 0.6 + Vector3(0, 1.2, 0), f * 2.2 + Vector3(0, 1.5, 0))
 	audio.play("ui")
 
 
@@ -788,7 +869,145 @@ func on_panel_opened() -> void:
 
 
 func on_panel_closed() -> void:
-	pass
+	net.release_open()
+
+
+# ---------------------------------------------------------------------------
+# Mehrspieler: Antworten des Netzwerks (net.gd) auf Aktionen dieses Spielers
+# ---------------------------------------------------------------------------
+# Gast: Welt des Gastgebers übernehmen
+func join_world(data: Dictionary) -> void:
+	item_mgr.clear_all(false)
+	data["radio_volume"] = audio.volume_i
+	_apply_save(data)
+	backpack.items = data.backpack
+	ui.mp_menu.visible = false
+	has_save = false
+	flash_on = false
+	riding = false
+	autostart = true
+	ui.start_menu.visible = true
+	ui.btn_continue.visible = true
+	ui.btn_new.visible = false
+
+
+func _net_drop(it: Dictionary, pos: Vector3, vel: Vector3) -> void:
+	net.sent_drop(item_mgr.drop(it, pos, vel))
+
+
+# Hat gerade ein Mitspieler den Kofferraum offen?
+func _trunk_busy() -> bool:
+	return net.active and net.locks.get("t:" + car.vid, net.me()) != net.me()
+
+
+func roll_container(t: Dictionary) -> Array:
+	var mx: int = maxi(maxi(int(t.min), 1), int(t.max) - int(danger_at(t.z) * 2.2) - (1 if hardcore else 0))
+	return Items.roll_loot(t.table, t.id, t.min, mx, Items.loot_luck(t.z))
+
+
+func net_open(t: Dictionary) -> void:
+	audio.play("thud_s")
+	if t.kind == "trunk":
+		var v: Car = vehicles.get(t.vid)
+		if v == null:
+			net.release_open()
+			return
+		if mode == "foot":
+			_focus_vehicle(v)
+		ui.open_inventory({"label": "Kofferraum (%s)" % v.display_name(), "inv": v.trunk})
+	else:
+		_open_container(t)
+
+
+func _open_container(t: Dictionary) -> void:
+	var inv := Inventory.new(10)
+	inv.items = containers[t.id]
+	ui.open_inventory({"label": t.label, "inv": inv})
+
+
+func net_item_taken(id: String) -> void:
+	if not item_mgr.active.has(id):
+		return
+	var e: Dictionary = item_mgr.active[id]
+	item_mgr.remove(id)
+	if e.owner != "dropped":
+		taken[id] = true
+	if not give_item(e.item, false):
+		_net_drop(e.item, e.pos + Vector3(0, 0.3, 0), Vector3(0, 1, 0))
+		return
+	_picked_up(e)
+
+
+func _picked_up(e: Dictionary) -> void:
+	player.gesture("pick-up")
+	if e.item.type != "cash":
+		audio.play("pickup")
+		ui.show_hint(Items.ITEMS[e.item.type].name + " eingepackt", 1.5)
+
+
+# Ein Mitspieler hat ein Fahrzeug eingetauscht: überall entfernen
+func net_vehicle_gone(vid: String, new_vid: String) -> void:
+	vehicle_states.erase(vid)
+	var v: Car = vehicles.get(vid)
+	if v == null:
+		return
+	if v == car:
+		var n := _need_vehicle(new_vid)
+		if n == null:
+			return
+		car = n
+		last_car_pos = n.global_position
+	if driven_vid == vid:
+		driven_vid = new_vid
+	vehicles.erase(vid)
+	v.queue_free()
+
+
+# Fahrzeug holen, auch wenn es gerade zu weit weg ist, um angezeigt zu werden
+func _need_vehicle(vid: String) -> Car:
+	if not vehicles.has(vid) and vehicle_states.has(vid):
+		_spawn_vehicle(vehicle_states[vid])
+		vehicle_states.erase(vid)
+	return vehicles.get(vid)
+
+
+# Der Gastgeber hat einen Sitz vergeben
+func net_seated(vid: String, drives: bool) -> void:
+	var v := _need_vehicle(vid)
+	if v == null or state != "play":
+		net.leave_seat()
+		return
+	var switched := mode == "car" and v == car
+	_focus_vehicle(v)
+	if switched:
+		riding = not drives
+		car.engine_on = drives or car.engine_on
+		if drives:
+			ui.show_hint("Du sitzt jetzt am Steuer", 3)
+	else:
+		_sit_down(drives)
+
+
+# Zu einem Mitspieler springen (0 = irgendeiner): in sein Auto oder neben ihn
+func goto_friend(id: int) -> void:
+	if mode != "foot":
+		return
+	if state == "pause":
+		set_paused(false)
+	if id == 0:
+		for k in net.remotes:
+			if net.remotes[k].have_data and not net.remotes[k].dead:
+				id = k
+				break
+	if net.seats.has(id) and (vehicles.has(net.seats[id][0]) or vehicle_states.has(net.seats[id][0])):
+		net.request_seat(net.seats[id][0])
+		return
+	var r: RemotePlayer = net.remotes.get(id)
+	if r == null or not r.have_data:
+		return
+	player.place_at(r.pos.x + 1.2, r.pos.z + 0.8, 0)
+	player.global_position.y = maxf(player.global_position.y, r.pos.y + 0.1)
+	player.reset_physics_interpolation()
 
 
 # ---------------------------------------------------------------------------
@@ -800,19 +1019,29 @@ func exit_car() -> void:
 	if absf(car.speed) > MAX_EXIT_SPEED or car.airborne:
 		ui.show_hint("Erst anhalten, dann aussteigen", 2)
 		return
+	_leave_car()
+	audio.play("thud_m")
+	ui.show_hint("Zu Fuß: WASD laufen, Maus umsehen, E benutzen, Tab Inventar, C Kamera", 6)
+
+
+func _leave_car() -> void:
 	var t := car.global_transform
-	var spot := t * Vector3(1.75, 0.0, -0.4)
+	var side := -1.75 if riding else 1.75 # Beifahrer steigen auf ihrer Seite aus
+	var spot := t * Vector3(side, 0.0, -0.4)
 	if _blocked(spot):
-		spot = t * Vector3(-1.75, 0.0, -0.4)
+		spot = t * Vector3(-side, 0.0, -0.4)
 	mode = "foot"
 	_player_active(true)
 	cam_yaw = _yaw_of(t.basis) + PI
 	cam_pitch = -0.12
 	player.place_at(spot.x, spot.z, cam_yaw)
 	player.global_position.y = maxf(player.global_position.y, spot.y - 0.2)
-	car.engine_on = false
-	audio.play("thud_m")
-	ui.show_hint("Zu Fuß: WASD laufen, Maus umsehen, E benutzen, Tab Inventar, C Kamera", 6)
+	if not riding:
+		car.engine_on = false
+		net.send_vehicle(car, false, true)
+	riding = false
+	if net.active:
+		net.leave_seat()
 
 
 # Pausemenü „Zurück zum Auto“: die Spielfigur neben das zuletzt gefahrene Auto stellen
@@ -846,6 +1075,10 @@ func car_to_road() -> void:
 		v = car
 	if v == null or not is_instance_valid(v):
 		return
+	if net.active and (riding or net.is_remote(v.vid)):
+		set_paused(false)
+		ui.show_hint("Das kann nur der Fahrer", 2.5)
+		return
 	if mode == "foot":
 		_focus_vehicle(v)
 	var z := v.global_position.z
@@ -862,6 +1095,7 @@ func car_to_road() -> void:
 		z -= 8.0
 	v.reset_to_road(z)
 	v.speed = 0.0
+	net.send_vehicle(v, false, true)
 	cam_init = false
 	if mode == "foot":
 		# Spielfigur gleich mitnehmen, damit man nicht zurücklaufen muss
@@ -877,7 +1111,7 @@ func car_to_road() -> void:
 
 # Sicherheitsnetz: das Auto darf nie durch den Boden fallen oder verschwinden
 func _car_safety(v: Car) -> void:
-	if loading or state != "play":
+	if loading or (state != "play" and not net.active):
 		return
 	var p := v.global_position
 	if not world.has_ground(p.x, p.z):
@@ -915,12 +1149,23 @@ func enter_car() -> void:
 	if player.global_position.distance_to(car.global_position) > 3.8:
 		ui.show_hint("Zu weit vom Auto entfernt", 1.5)
 		return
+	if net.active:
+		net.request_seat(car.vid)
+		return
+	_sit_down(true)
+
+
+func _sit_down(drives: bool) -> void:
+	riding = not drives
 	mode = "car"
 	driven_vid = car.vid
 	_player_active(false)
 	cam_init = false
 	flash_on = false
 	audio.play("thud_m")
+	if riding:
+		ui.show_hint("Du fährst bei %s mit. E = Aussteigen (wenn das Auto steht)" % net.names.get(net.driver_of(car.vid), "einem Mitspieler"), 4)
+		return
 	car.engine_on = true
 	if car.vid != "start":
 		ui.show_hint("Du fährst jetzt: %s. %s." % [car.display_name(), car.spec.desc], 3)
@@ -958,7 +1203,7 @@ func find_target():
 		cands.append([it, Vector3(it.x, it.y, it.z), 2.6])
 	for vid in vehicles:
 		var v: Car = vehicles[vid]
-		if pp.distance_to(v.global_position) > v.half_len + 3.0:
+		if pp.distance_to(v.global_position) > v.half_len + 3.0 or (v.remote and absf(v.speed) > MAX_EXIT_SPEED):
 			continue
 		for p in v.interact_points():
 			if p.kind == "wheel" and v.tires[p.wheel] >= 95:
@@ -1007,6 +1252,8 @@ func target_label(t: Dictionary) -> String:
 		"bed":
 			return "Schlafen"
 		"door":
+			if net.is_remote(car.vid):
+				return "Mitfahren bei " + str(net.names.get(net.driver_of(car.vid), "Mitspieler"))
 			if car.vid == "start":
 				return "Einsteigen"
 			return "Einsteigen: %s (%s) · Tank %.1f/%d L · Motor %d %%" % [car.display_name(), car.spec.desc, car.fuel, car.tank, roundi(car.engine)]
@@ -1031,23 +1278,27 @@ func interact(t) -> void:
 	match t.kind:
 		"item":
 			var e: Dictionary = t.entry
+			if net.active:
+				if e.item.type != "cash" and backpack.full:
+					ui.show_hint("Der Rucksack ist voll", 2)
+					audio.play("error")
+				else:
+					net.take(e)
+				return
 			if not give_item(e.item, false):
 				return
 			item_mgr.remove(e.id)
 			if e.owner != "dropped":
 				taken[e.id] = true
-			player.gesture("pick-up")
-			if e.item.type != "cash":
-				audio.play("pickup")
-				ui.show_hint(Items.ITEMS[e.item.type].name + " eingepackt", 1.5)
+			_picked_up(e)
 		"container":
+			if net.active:
+				net.request_open("c:" + str(t.id), t)
+				return
 			if not containers.has(t.id):
-				var mx: int = maxi(maxi(int(t.min), 1), int(t.max) - int(danger() * 2.2) - (1 if hardcore else 0))
-				containers[t.id] = Items.roll_loot(t.table, t.id, t.min, mx, Items.loot_luck(t.z))
-			var inv := Inventory.new(10)
-			inv.items = containers[t.id]
+				containers[t.id] = roll_container(t)
 			audio.play("thud_s")
-			ui.open_inventory({"label": t.label, "inv": inv})
+			_open_container(t)
 		"shop":
 			ui.open_shop(t.get("vending", false))
 		"upgrade":
@@ -1067,11 +1318,14 @@ func interact(t) -> void:
 				return
 			survival.water = minf(100.0, survival.water + 30.0)
 			var all := backpack.items.duplicate()
-			if near_car(12):
+			var with_trunk := near_car(12) and not _trunk_busy()
+			if with_trunk:
 				all.append_array(trunk.items)
 			for it in all:
 				if it.type == "water":
 					it.fill = 1.0
+			if with_trunk:
+				net.send_vehicle(car, true, false)
 			audio.play("drink")
 			ui.show_hint("Getrunken. Alle Wasserflaschen sind voll.", 2.5)
 		"bed":
@@ -1079,6 +1333,9 @@ func interact(t) -> void:
 		"door":
 			enter_car()
 		"trunk":
+			if net.active:
+				net.request_open("t:" + car.vid, {"kind": "trunk", "vid": car.vid})
+				return
 			audio.play("thud_s")
 			ui.open_inventory({"label": "Kofferraum (%s)" % car.display_name(), "inv": trunk})
 		"fuelcap":
@@ -1116,15 +1373,19 @@ func interact(t) -> void:
 
 
 func try_sleep() -> void:
-	if survival.energy > 75:
+	if survival.energy > 75 and not (net.active and net.sleepers.size() > 0):
 		ui.show_hint("Du bist noch nicht müde", 2)
 		return
 	if mode == "car" and absf(car.speed) > 0.5:
 		ui.show_hint("Erst anhalten, dann schlafen", 2)
 		return
 	sleeping = 10.0
-	car.engine_on = false
+	if not riding:
+		car.engine_on = false
 	ui.fade_l.text = "Du schläfst …"
+	if net.active:
+		ui.fade_l.text = "Warte, bis alle schlafen …\nZ = doch wach bleiben"
+		net.set_sleep(true)
 
 
 # ---------------------------------------------------------------------------
@@ -1243,6 +1504,10 @@ func _handle_keys() -> void:
 			if k == KEY_ESCAPE:
 				ui.close_gfx()
 			continue
+		if ui.mp_menu.visible:
+			if k == KEY_ESCAPE:
+				ui.close_sub(ui.mp_menu)
+			continue
 		if ui.controls_menu.visible:
 			if k == KEY_ESCAPE:
 				ui.close_sub(ui.controls_menu)
@@ -1258,11 +1523,19 @@ func _handle_keys() -> void:
 		if state == "start" and (k == KEY_ENTER or k == KEY_KP_ENTER):
 			start_game(false)
 			continue
+		if net.active and sleeping >= 0.0 and not net.sleep_go and k == KEY_Z:
+			sleeping = -1.0
+			net.set_sleep(false)
+			if mode == "car" and not riding:
+				car.engine_on = true
+			continue
 		if state != "play" or sleeping >= 0.0:
 			continue
 		if k == KEY_TAB or k == KEY_I:
 			if ui.is_open:
 				ui.close()
+			elif net.active and mode == "car":
+				net.request_open("t:" + car.vid, {"kind": "trunk", "vid": car.vid})
 			else:
 				ui.open_inventory({"label": "Kofferraum", "inv": trunk} if mode == "car" else null)
 			continue
@@ -1280,7 +1553,7 @@ func _handle_keys() -> void:
 				else:
 					foot_cam = "third" if foot_cam == "first" else "first"
 			KEY_L:
-				if mode == "car":
+				if mode == "car" and not riding:
 					car.lights = not car.lights
 			KEY_F:
 				toggle_flashlight()
@@ -1307,7 +1580,7 @@ func _handle_keys() -> void:
 			KEY_Z:
 				try_sleep()
 			KEY_R:
-				if mode == "car":
+				if mode == "car" and not riding:
 					if absf(car.speed) > 3:
 						ui.show_hint("Erst anhalten", 1.5)
 					else:
@@ -1325,16 +1598,21 @@ func _physics_process(delta: float) -> void:
 	var frozen := ui.is_open or sleeping >= 0.0 or state != "play"
 	var inp: Dictionary = _input_now
 	var parked := {"throttle": 0.0, "brake": 0.0, "steer": 0.0, "handbrake": true}
-	var car_in: Dictionary = inp if mode == "car" and not frozen and not inp.is_empty() else parked
+	var car_in: Dictionary = inp if mode == "car" and not riding and not frozen and not inp.is_empty() else parked
+	if riding and net.driver_of(car.vid) == 0 and not frozen and inp.get("throttle", 0.0) > 0.5:
+		net.request_seat(car.vid) # Fahrersitz ist frei: Gas geben heißt rüberrutschen
 	if mode == "car" and blink > 0.0:
 		car_in = car_in.duplicate()
 		car_in.steer = car_in.get("steer", 0.0) + sin(Time.get_ticks_msec() / 300.0) * 0.4
 	for vid in vehicles:
 		var v: Car = vehicles[vid]
+		if v.remote:
+			v.net_step(delta)
+			continue
 		v.drive(car_in if v == car else parked, delta)
 		_car_safety(v)
 	var cp := car.global_position
-	if state == "play" and cp.distance_to(last_car_pos) < 5.0:
+	if state == "play" and cp.distance_to(last_car_pos) < 5.0 and (mode == "car" or not net.active):
 		odometer += Vector2(cp.x - last_car_pos.x, cp.z - last_car_pos.z).length()
 	last_car_pos = cp
 	if car.impact > 2.0:
@@ -1398,7 +1676,8 @@ func _process(delta: float) -> void:
 				var zn := Shape.zone_at(zp.x, zp.z)
 				if zn != cur_zone:
 					if cur_zone >= 0:
-						ui.show_hint(Shape.ZONE_NAMES[zn], 3)
+						var sub := ["", "", "", "", "", " — Blockhütten, Sägewerke, Förstereien", " — Berghütten, Aussichtspunkte, Minen", " — Lavafelder, Kraftwerke, heiße Quellen"]
+						ui.show_hint(Shape.ZONE_NAMES[zn] + sub[zn], 4)
 					cur_zone = zn
 			# zu Fuß gilt das Fahrzeug, neben dem man steht, als das aktuelle
 			if mode == "foot" and not ui.is_open:
@@ -1427,6 +1706,8 @@ func _process(delta: float) -> void:
 			survival.update(h, activity)
 		if car.crash > 0.0:
 			var limit := 4.5 if hardcore else 6.0
+			if net.active and mode == "car" and not riding and car.crash > limit:
+				net._send("crash", [car.vid, car.crash])
 			if mode == "car" and car.crash > limit:
 				survival.damage((car.crash - limit) * 2.5 * hard_mul(0.6, 1.6))
 				ui.show_hint("Unfall! Motor %d %%" % roundi(car.engine), 2.5)
@@ -1452,6 +1733,8 @@ func _process(delta: float) -> void:
 		_warnings(delta)
 	elif state == "start":
 		_advance_time(delta * HOURS_PER_SECOND * 0.2)
+	elif net.active:
+		_advance_time(delta * HOURS_PER_SECOND) # Pause hält die Welt der anderen nicht an
 	# Schwarzblende
 	var want := 0.0
 	if sleeping >= 0.0:
@@ -1466,7 +1749,7 @@ func _process(delta: float) -> void:
 		ui.fade_l.text = ""
 
 	var in_car := mode == "car" and state == "play"
-	audio.update(car.speed, car.on_road, car.slip, in_car and _input_now.get("horn", false) and not frozen)
+	audio.update(car.speed, car.on_road, car.slip, (in_car and _input_now.get("horn", false) and not frozen) or (net.active and net.horn_near(focus)))
 	audio.set_radio_audible(in_car and sleeping < 0.0)
 	if audio.song_started:
 		audio.song_started = false
@@ -1517,7 +1800,7 @@ func _update_breakdowns(delta: float) -> void:
 			v.overheat = maxf(0.0, v.overheat - delta)
 			if v.overheat <= 0.0 and v == car:
 				ui.show_hint("Der Motor ist abgekühlt. Weiter geht's.", 3)
-	if not hardcore or mode != "car" or sleeping >= 0.0 or absf(car.speed) < 8.0:
+	if not hardcore or mode != "car" or riding or sleeping >= 0.0 or absf(car.speed) < 8.0:
 		return
 	breakdown_timer -= delta
 	if breakdown_timer > 0.0:
@@ -1567,12 +1850,13 @@ func cool_engine(water: Dictionary) -> void:
 		return
 	water.fill = roundf(maxf(0.0, water.get("fill", 0.0) - 0.5) * 100.0) / 100.0
 	car.overheat = 0.0
+	net.send_vehicle(car, false, false)
 	audio.play("pour")
 	ui.show_hint("Wasser nachgefüllt, der Motor ist abgekühlt", 3)
 
 
 func _update_sleep(_delta: float) -> void:
-	if sleeping < 0.0 or fade_alpha < 0.99:
+	if sleeping < 0.0 or fade_alpha < 0.99 or (net.active and not net.sleep_go):
 		return
 	var step := minf(sleeping, _delta * 3.0)
 	sleeping -= step
@@ -1581,7 +1865,8 @@ func _update_sleep(_delta: float) -> void:
 	var night := hours >= 20.0 or hours < 6.0
 	if sleeping <= 0.0 or (survival.energy >= 99 and not night):
 		sleeping = -1.0
-		if mode == "car":
+		net.set_sleep(false)
+		if mode == "car" and not riding:
 			car.engine_on = true
 		ui.show_hint("Ausgeschlafen. Es ist %s Uhr." % format_clock(hours), 3)
 		save_game()
@@ -1705,6 +1990,17 @@ func _test_tick(delta: float) -> void:
 	if not test.has("shot") or loading or test_done:
 		return
 	test_time += delta
+	# perf=1: Bildzeiten messen (ab 3 s): Mittel, schlechtestes Bild, Ruckler über 25 ms
+	if test.has("perf") and test_time > float(test.get("perf_from", "3")):
+		var pf: Dictionary = test.get("_pf_d", {"n": 0, "sum": 0.0, "max": 0.0, "hitch": 0, "proc": 0.0, "phys": 0.0})
+		pf.n += 1
+		pf.sum += delta
+		pf.max = maxf(pf.max, delta)
+		if delta > 0.025:
+			pf.hitch += 1
+		pf.proc += Performance.get_monitor(Performance.TIME_PROCESS)
+		pf.phys += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
+		test["_pf_d"] = pf
 	# panne=tire|heat|leak: Panne nach 2 s auslösen, nach 4 s Zustand ausgeben, bei fix=1 danach beheben
 	if test.has("panne") and test_time > 2.0 and not test.has("_p1"):
 		test["_p1"] = true
@@ -1868,6 +2164,9 @@ func _test_tick(delta: float) -> void:
 		test_done = true
 		var cp := car.global_position
 		print("TEST diff: hc=%s stufe=%d gefahr=%.2f hunger_x=%.2f sprit_x=%.2f reifen_x=%.2f preis_x=%.2f benzin=$%.2f wasser=$%d geld=$%d tank=%.1f" % [hardcore, stage(), danger(), survival.drain_mul, Car.fuel_mul, Car.wear_mul, price_mul(), ui.FUEL_PRICE, ui.item_price("water"), money, car.fuel])
+		if test.has("_pf_d"):
+			var pf: Dictionary = test._pf_d
+			print("TEST perf: bilder=%d mittel=%.1f ms (%.0f fps) schlechtestes=%.1f ms ruckler=%d skripte=%.2f ms physik=%.2f ms drawcalls=%d objekte=%d dreiecke=%dk" % [pf.n, pf.sum / pf.n * 1000.0, pf.n / pf.sum, pf.max * 1000.0, pf.hitch, pf.proc / pf.n * 1000.0, pf.phys / pf.n * 1000.0, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
 		print("TEST state=%s mode=%s kmh=%d z=%.1f x_off=%.2f fuel=%.2f engine=%.0f tires=%s chunks=%d sites=%d items=%d fps=%d" % [state, mode, roundi(car.speed * 3.6), cp.z, cp.x - Shape.road_x(cp.z), car.fuel, car.engine, str(car.tires), world.terrain.size(), world.sites.size(), item_mgr.active.size(), Engine.get_frames_per_second()])
 		var names := []
 		for i in world.sites:

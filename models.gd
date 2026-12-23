@@ -13,6 +13,9 @@ static func path_of(name: String) -> String:
 	p = "res://models/%s.glb" % name
 	if ResourceLoader.exists(p):
 		return p
+	p = "res://models/%s/%s.gltf" % [name, name] # Poly-Haven-Pakete im eigenen Ordner
+	if ResourceLoader.exists(p):
+		return p
 	return ""
 
 
@@ -102,8 +105,32 @@ static func variants(name: String) -> Array:
 	var n: Node3D = scene(name).instantiate()
 	_collect(n, out)
 	n.free()
+	# vereinfachte Fassung (weniger Dreiecke), falls vorhanden
+	for i in out.size():
+		var lp := "res://models/lod/%s_%d.res" % [name, i]
+		if ResourceLoader.exists(lp):
+			out[i][0] = load(lp)
 	_variants[name] = out
 	return out
+
+
+static var _tinted := {}
+
+
+# Kopie eines Meshes mit abgedunkelten/umgefärbten Materialien (z. B. schwarzes Lavagestein)
+static func tinted_mesh(m: Mesh, color: Color) -> Mesh:
+	var key := "%d|%s" % [m.get_instance_id(), color.to_html()]
+	if _tinted.has(key):
+		return _tinted[key]
+	var c := m.duplicate() as Mesh
+	for i in c.get_surface_count():
+		var mat := c.surface_get_material(i) as BaseMaterial3D
+		if mat:
+			var d := mat.duplicate() as BaseMaterial3D
+			d.albedo_color = d.albedo_color * color
+			c.surface_set_material(i, d)
+	_tinted[key] = c
+	return c
 
 
 static func _collect(n: Node, out: Array) -> void:

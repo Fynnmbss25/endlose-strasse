@@ -10,7 +10,8 @@ Die Android-Version liegt im Ordner [android](android) als APK.
 
 ## Funktionen
 
-- Endlose, zufällig erzeugte Straße mit 5 Landschaftszonen und Tag-Nacht-Wechsel
+- Mehrspieler für bis zu 4 Freunde, direkt von PC zu PC per Einladungscode (Windows)
+- Endlose, zufällig erzeugte Straße mit Wüste, Nadelwald, Gebirge und Vulkanland, Tag-Nacht-Wechsel
 - Überleben: Gesundheit, Essen, Wasser, Energie
 - Viele Orte: Tankstellen, Diner, Motels, Läden, Autohändler und mehr
 - Mehrere fahrbare Fahrzeuge mit Upgrades

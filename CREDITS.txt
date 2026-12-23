@@ -1,4 +1,6 @@
 Texturen und Modelle in diesem Ordner: Poly Haven (polyhaven.com), Lizenz CC0.
+Dazu die Biom-Modelle (Tannenzweige, Farne, Gras, Büsche, Felsen, Baumstümpfe, Lavagestein)
+und Bodentexturen (Waldboden, Schnee, Bergpfad, Lavagestein) von Poly Haven, CC0.
 Ausnahmen: models/car_coupe.glb und models/wreck_*.glb von Mint (mint.gg), Lizenz CC0.
 
 Musik im Autoradio (Ordner music):

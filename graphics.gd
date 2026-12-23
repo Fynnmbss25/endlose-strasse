@@ -5,13 +5,22 @@ extends RefCounted
 
 const PRESETS := ["Niedrig", "Mittel", "Hoch", "Ultra"]
 const SHADOW_NAMES := ["Aus", "Niedrig", "Mittel", "Hoch"]
-const AA_NAMES := ["Aus", "FXAA (schnell)", "MSAA 2x", "MSAA 4x"]
+const AA_NAMES := ["Aus", "FXAA (schnell)", "SMAA (scharf)", "MSAA 2x + SMAA", "MSAA 4x + SMAA", "TAA (am glattesten)"]
+# je Stufe: [MSAA, Bildschirm-Glättung, TAA]
+const AA_MODES := [
+	[Viewport.MSAA_DISABLED, Viewport.SCREEN_SPACE_AA_DISABLED, false],
+	[Viewport.MSAA_DISABLED, Viewport.SCREEN_SPACE_AA_FXAA, false],
+	[Viewport.MSAA_DISABLED, Viewport.SCREEN_SPACE_AA_SMAA, false],
+	[Viewport.MSAA_2X, Viewport.SCREEN_SPACE_AA_SMAA, false],
+	[Viewport.MSAA_4X, Viewport.SCREEN_SPACE_AA_SMAA, false],
+	[Viewport.MSAA_DISABLED, Viewport.SCREEN_SPACE_AA_DISABLED, true],
+]
 const SCALE_VALUES := [0.6, 0.75, 0.85, 1.0]
 const SCALE_NAMES := ["60 %", "75 %", "85 %", "100 %"]
 
 static var preset := 2
 static var shadows := 3
-static var aa := 2
+static var aa := 3
 static var scale_i := 3
 static var ssao := true
 static var gi := false # indirektes Licht (SSIL)
@@ -27,11 +36,11 @@ static func preset_values(p: int) -> Dictionary:
 		0:
 			return {"shadows": 1, "aa": 1, "scale_i": 1, "ssao": false, "gi": false, "clouds": false, "heat": false, "dust": false, "glow": false}
 		1:
-			return {"shadows": 2, "aa": 1, "scale_i": 3, "ssao": true, "gi": false, "clouds": true, "heat": true, "dust": true, "glow": true}
+			return {"shadows": 2, "aa": 2, "scale_i": 3, "ssao": true, "gi": false, "clouds": true, "heat": true, "dust": true, "glow": true}
 		3:
-			return {"shadows": 3, "aa": 3, "scale_i": 3, "ssao": true, "gi": true, "clouds": true, "heat": true, "dust": true, "glow": true}
+			return {"shadows": 3, "aa": 4, "scale_i": 3, "ssao": true, "gi": true, "clouds": true, "heat": true, "dust": true, "glow": true}
 		_:
-			return {"shadows": 3, "aa": 2, "scale_i": 3, "ssao": true, "gi": false, "clouds": true, "heat": true, "dust": true, "glow": true}
+			return {"shadows": 3, "aa": 3, "scale_i": 3, "ssao": true, "gi": false, "clouds": true, "heat": true, "dust": true, "glow": true}
 
 
 static func set_preset(p: int) -> void:
@@ -65,7 +74,11 @@ static func load_settings() -> void:
 		return
 	set_preset(clampi(int(cfg.get_value("grafik", "stufe", 2)), 0, 3))
 	shadows = clampi(int(cfg.get_value("grafik", "schatten", shadows)), 0, 3)
-	aa = clampi(int(cfg.get_value("grafik", "kantenglaettung", aa)), 0, 3)
+	if cfg.has_section_key("grafik", "glaettung"):
+		aa = clampi(int(cfg.get_value("grafik", "glaettung", aa)), 0, AA_NAMES.size() - 1)
+	elif cfg.has_section_key("grafik", "kantenglaettung"):
+		# alte Einstellung (Aus, FXAA, MSAA 2x, MSAA 4x) auf die neue Liste übertragen
+		aa = [0, 1, 3, 4][clampi(int(cfg.get_value("grafik", "kantenglaettung", 2)), 0, 3)]
 	scale_i = clampi(int(cfg.get_value("grafik", "aufloesung", scale_i)), 0, 3)
 	ssao = bool(cfg.get_value("grafik", "ssao", ssao))
 	gi = bool(cfg.get_value("grafik", "indirekt", gi))
@@ -80,7 +93,7 @@ static func save_settings() -> void:
 	cfg.load(Synth.SETTINGS_PATH)
 	cfg.set_value("grafik", "stufe", preset)
 	cfg.set_value("grafik", "schatten", shadows)
-	cfg.set_value("grafik", "kantenglaettung", aa)
+	cfg.set_value("grafik", "glaettung", aa)
 	cfg.set_value("grafik", "aufloesung", scale_i)
 	cfg.set_value("grafik", "ssao", ssao)
 	cfg.set_value("grafik", "indirekt", gi)
@@ -94,8 +107,10 @@ static func save_settings() -> void:
 # Überträgt alles auf Fenster, Himmel und Licht
 static func apply(vp: Viewport, sky: SkyCtl) -> void:
 	# Kantenglättung
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][aa]
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if aa == 1 else Viewport.SCREEN_SPACE_AA_DISABLED
+	var mode: Array = AA_MODES[clampi(aa, 0, AA_MODES.size() - 1)]
+	vp.msaa_3d = mode[0]
+	vp.screen_space_aa = mode[1]
+	vp.use_taa = mode[2]
 	# Auflösung: unter 100 % mit FSR hochgerechnet, damit es scharf bleibt
 	var sc: float = SCALE_VALUES[scale_i]
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if sc >= 1.0 else Viewport.SCALING_3D_MODE_FSR

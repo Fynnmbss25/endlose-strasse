@@ -49,9 +49,12 @@ var _tri_idx := PackedInt32Array()
 func _ready() -> void:
 	terrain_mat = ShaderMaterial.new()
 	terrain_mat.shader = load("res://terrain.gdshader")
-	for e in [["base", "gravelly_sand"], ["rock", "dry_ground_rocks"], ["sand", "sandy_gravel_02"], ["cliff", "rock_face"]]:
+	for e in [["base", "gravelly_sand"], ["rock", "dry_ground_rocks"], ["sand", "sandy_gravel_02"], ["cliff", "rock_face"],
+			["forest", "forest_leaves_04"], ["alp", "rocky_trail"], ["lava", "rock_ground_02"]]:
 		terrain_mat.set_shader_parameter(e[0] + "_alb", load("res://tex/%s_diff.jpg" % e[1]))
 		terrain_mat.set_shader_parameter(e[0] + "_nor", load("res://tex/%s_nor.jpg" % e[1]))
+	terrain_mat.set_shader_parameter("fground_alb", load("res://tex/forest_ground_04_diff.jpg"))
+	terrain_mat.set_shader_parameter("snow_alb", load("res://tex/snow_02_diff.jpg"))
 	road_mat = ShaderMaterial.new()
 	road_mat.shader = load("res://road.gdshader")
 	road_mat.set_shader_parameter("asp_alb", load("res://tex/asphalt_02_diff.jpg"))
@@ -220,7 +223,7 @@ func _terrain_job(k: Vector2i) -> Dictionary:
 		"k": k, "n": n, "m": m, "x0": k.x * CHUNK, "z0": k.y * CHUNK, "hs": hs,
 		"stage": 0, "row": 0, "root": null,
 		"verts": PackedVector3Array(), "norms": PackedVector3Array(), "tans": PackedFloat32Array(),
-		"cols": PackedColorArray(), "uvs": PackedVector2Array(), "uv2s": PackedVector2Array(),
+		"cols": PackedColorArray(), "uvs": PackedVector2Array(), "uv2s": PackedVector2Array(), "bio": PackedFloat32Array(),
 		"patches": Shape._noise("patch", 1.0 / 45.0, 3), "sandn": Shape._noise("sand", 1.0 / 70.0, 2),
 	}
 
@@ -252,6 +255,7 @@ func _job_step(jb: Dictionary) -> bool:
 			var cols: PackedColorArray = jb.cols
 			var uvs: PackedVector2Array = jb.uvs
 			var uv2s: PackedVector2Array = jb.uv2s
+			var bio: PackedFloat32Array = jb.bio
 			var z := z0 + j * RES
 			var ry := Shape.road_y(z)
 			for i in n:
@@ -266,14 +270,16 @@ func _job_step(jb: Dictionary) -> bool:
 				tg = (tg - nrm * nrm.dot(tg)).normalized()
 				var d_road := Shape.dist_to_road(x, z)
 				var zw := Shape.zone_weights(x, z)
+				var bw := Shape.biome_weights(x, z)
 				var rocky := clampf((patches.get_noise_2d(x, z) * 1.6 - 0.05) * 2.2, 0.0, 1.0)
 				# Zonen: Steinwüste fast ganz Geröll, rote Erde teils, Dünen und Salz kaum
 				rocky = lerpf(rocky, 1.0, zw[Shape.Z_ROCK] * 0.85 + zw[Shape.Z_RED] * 0.3)
 				rocky *= (1.0 - 0.85 * zw[Shape.Z_DUNE]) * (1.0 - 0.9 * zw[Shape.Z_SALT])
+				rocky *= 1.0 - 0.85 * (1.0 - bw[Shape.B_DESERT]) # Wald, Berg und Lava haben eigenen Boden
 				rocky = maxf(rocky, 1.0 - clampf((d_road - Shape.ROAD_HALF - 1.5) / 3.0, 0.0, 1.0)) # Bankett
 				rocky = maxf(rocky, minf(1.0, Shape.site_influence(x, z) * 1.3)) # Plätze vor Häusern
 				var sand := clampf((sandn.get_noise_2d(x, z) * 1.5 + 0.05) * 2.5, 0.0, 1.0)
-				sand = lerpf(sand, 1.0, zw[Shape.Z_DUNE] * 0.95) * (1.0 - zw[Shape.Z_SALT]) * (1.0 - rocky)
+				sand = lerpf(sand, 1.0, zw[Shape.Z_DUNE] * 0.95) * (1.0 - zw[Shape.Z_SALT]) * (1.0 - rocky) * bw[Shape.B_DESERT]
 				uv2s.append(Vector2(zw[Shape.Z_SALT], zw[Shape.Z_RED]))
 				var cliff := clampf((h - ry - 6.0) / 7.0, 0.0, 1.0)
 				cliff = maxf(cliff, clampf((1.0 - nrm.y - 0.25) * 4.0, 0.0, 1.0))
@@ -282,12 +288,16 @@ func _job_step(jb: Dictionary) -> bool:
 				tans.append_array([tg.x, tg.y, tg.z, 1.0])
 				cols.append(Color(rocky * (1.0 - cliff), sand * (1.0 - cliff), cliff, zw[Shape.Z_STEPPE]))
 				uvs.append(Vector2(x, z))
+				# Biome für den Boden-Shader: Wald, Berg, Lava, Schnee (hoch oben im Gebirge, nicht an steilen Wänden)
+				var snow := bw[Shape.B_MOUNT] * clampf((h - ry - 45.0) / 30.0, 0.0, 1.0)
+				bio.append_array([bw[Shape.B_FOREST], bw[Shape.B_MOUNT], bw[Shape.B_VOLC], snow])
 			jb.verts = verts
 			jb.norms = norms
 			jb.tans = tans
 			jb.cols = cols
 			jb.uvs = uvs
 			jb.uv2s = uv2s
+			jb.bio = bio
 			jb.row = j + 1
 			if jb.row >= n:
 				jb.stage = 2
@@ -300,17 +310,31 @@ func _job_step(jb: Dictionary) -> bool:
 			arr[Mesh.ARRAY_COLOR] = jb.cols
 			arr[Mesh.ARRAY_TEX_UV] = jb.uvs
 			arr[Mesh.ARRAY_TEX_UV2] = jb.uv2s
+			arr[Mesh.ARRAY_CUSTOM0] = jb.bio
 			arr[Mesh.ARRAY_INDEX] = _tri_idx
 			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 			var root := Node3D.new()
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh
 			mi.material_override = terrain_mat
 			root.add_child(mi)
+			# Boden-Kollision als Höhenraster: viel schneller gebaut als ein Dreiecksnetz
+			# (ein Raster-Feld ist 1 Einheit groß, daher alles mit RES skaliert und Höhen durch RES geteilt)
 			var body := StaticBody3D.new()
 			var cs := CollisionShape3D.new()
-			cs.shape = mesh.create_trimesh_shape()
+			var hm := HeightMapShape3D.new()
+			hm.map_width = n
+			hm.map_depth = n
+			var hd := PackedFloat32Array()
+			hd.resize(n * n)
+			for jj in n:
+				for ii in n:
+					hd[jj * n + ii] = hs[(jj + 1) * m + ii + 1] / RES
+			hm.map_data = hd
+			cs.shape = hm
+			cs.scale = Vector3.ONE * RES
+			cs.position = Vector3(x0 + CHUNK * 0.5, 0.0, z0 + CHUNK * 0.5)
 			body.add_child(cs)
 			root.add_child(body)
 			jb.root = root
@@ -350,7 +374,7 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 			buckets[key] = []
 		var y := Shape.ground_height(p.x, p.y) - sink * s
 		# Felsen: auf den tiefsten Punkt unter der Grundfläche setzen, damit am Hang nichts schwebt
-		if name.contains("boulder") or name.contains("cliff"):
+		if name.contains("boulder") or name.contains("cliff") or name.begins_with("rock_") or name.begins_with("moon_rock"):
 			var bs: Vector3 = Models.aabb(name).size
 			var rad := maxf(bs.x, bs.z) * s * 0.45
 			var lo := Shape.ground_height(p.x, p.y)
@@ -439,6 +463,7 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 		var s := 0.9 + r.randf() * 0.8 if name == "quiver_tree_01" else 1.0 + r.randf() * 0.9
 		add.call(name, p, s, 0.03, 0.0)
 		collide.call(p, 0.3 * s, 3.0)
+	_scatter_biomes(root, r, ox, oz, place, add, collide)
 	for key in buckets:
 		var parts: PackedStringArray = (key as String).split("|")
 		var v: Array = Models.variants(parts[0])[int(parts[1])]
@@ -446,6 +471,10 @@ func _scatter(root: Node3D, body: StaticBody3D, k: Vector2i) -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = v[0]
+		if parts[0].begins_with("moon_rock"):
+			mm.mesh = Models.tinted_mesh(v[0], Color(0.3, 0.28, 0.27)) # schwarzes Lavagestein
+		elif parts[0] == "dead_quiver_trunk" and Shape.biome_weights(ox + CHUNK * 0.5, oz + CHUNK * 0.5)[Shape.B_VOLC] > 0.5:
+			mm.mesh = Models.tinted_mesh(v[0], Color(0.25, 0.22, 0.2)) # verkohlte Stämme
 		mm.instance_count = list.size()
 		for i in list.size():
 			mm.set_instance_transform(i, list[i])
@@ -581,3 +610,213 @@ func _km_sign(text: String) -> Node3D:
 		l.rotation.y = 0.0 if zside > 0 else PI
 		g.add_child(l)
 	return g
+
+
+# ---------------------------------------------------------------------------
+# Bepflanzung und Besonderheiten der Biome (Wald, Gebirge, Vulkanland)
+# ---------------------------------------------------------------------------
+func _scatter_biomes(root: Node3D, r: RandomNumberGenerator, ox: float, oz: float, place: Callable, add: Callable, collide: Callable) -> void:
+	var bw := Shape.biome_weights(ox + CHUNK * 0.5, oz + CHUNK * 0.5)
+	# Punkte nur behalten, wo das Biom an genau dieser Stelle überwiegt (weiche Ränder)
+	var pick := func(count: int, min_road: float, b: int) -> Array:
+		var out := []
+		for p in place.call(count, min_road):
+			if r.randf() < Shape.biome_weights(p.x, p.y)[b]:
+				out.append(p)
+		return out
+	var n := func(base: float, w: float) -> int:
+		var f := base * w
+		return int(f) + (1 if r.randf() < f - int(f) else 0)
+	var trees := {} # Variante -> [Transform3D]
+	var tree := func(p: Vector2, s: float) -> void:
+		var v := r.randi() % Trees.VARIANTS
+		if not trees.has(v):
+			trees[v] = []
+		var b := Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3.ONE * s)
+		trees[v].append(Transform3D(b, Vector3(p.x, Shape.ground_height(p.x, p.y) - 0.15, p.y)))
+		collide.call(p, 0.28 * s, 4.0)
+	var wf: float = bw[Shape.B_FOREST]
+	if wf > 0.02:
+		for p in pick.call(n.call(34, wf), Shape.ROAD_HALF + 7.5, Shape.B_FOREST):
+			tree.call(p, 0.8 + r.randf() * 0.45)
+		for p in pick.call(n.call(45, wf), Shape.ROAD_HALF + 4, Shape.B_FOREST):
+			add.call("fern_02", p, 1.2 + r.randf() * 1.0, 0.02, 95.0)
+		for p in pick.call(n.call(70, wf), Shape.ROAD_HALF + 2.5, Shape.B_FOREST):
+			add.call("grass_medium_01", p, 0.8 + r.randf() * 0.6, 0.02, 80.0)
+		for p in pick.call(n.call(7, wf), Shape.ROAD_HALF + 4, Shape.B_FOREST):
+			add.call("shrub_02", p, 0.8 + r.randf() * 0.6, 0.03, 150.0)
+		for p in pick.call(n.call(4, wf), Shape.ROAD_HALF + 6, Shape.B_FOREST):
+			var nm := "rock_moss_set_01" if r.randf() < 0.5 else "rock_moss_set_02"
+			add.call(nm, p, 1.0 + r.randf() * 1.2, 0.15, 0.0)
+		for p in pick.call(n.call(4, wf), Shape.ROAD_HALF + 5, Shape.B_FOREST):
+			add.call("tree_stump_01" if r.randf() < 0.5 else "tree_stump_02", p, 0.9 + r.randf() * 0.4, 0.05, 200.0)
+		for p in pick.call(n.call(2.5, wf), Shape.ROAD_HALF + 7, Shape.B_FOREST):
+			add.call("dead_tree_trunk" if r.randf() < 0.5 else "dead_tree_trunk_02", p, 0.9 + r.randf() * 0.4, 0.1, 0.0)
+	var wm: float = bw[Shape.B_MOUNT]
+	if wm > 0.02:
+		# große Felswände an den Hängen, davor Brocken und Almgras; Tannen nur unterhalb der Baumgrenze
+		for p in pick.call(n.call(3, wm), Shape.ROAD_HALF + 32, Shape.B_MOUNT):
+			var nm := "rock_face_01" if r.randf() < 0.5 else "rock_face_02"
+			var s := 2.0 + r.randf() * 2.0
+			var bs: Vector3 = Models.aabb(nm).size
+			var rad := maxf(bs.x, bs.z) * s * 0.5
+			var hs := []
+			for a in 6:
+				hs.append(Shape.ground_height(p.x + cos(TAU * a / 6.0) * rad, p.y + sin(TAU * a / 6.0) * rad))
+			if hs.max() - hs.min() > bs.y * s * 0.6:
+				continue # zu steil: die Wand würde in der Luft hängen
+			add.call(nm, p, s, bs.y * 0.4, 0.0)
+			collide.call(p, Models.aabb(nm).size.x * s * 0.3, Models.aabb(nm).size.y * s)
+		for p in pick.call(n.call(5, wm), Shape.ROAD_HALF + 6, Shape.B_MOUNT):
+			var s := 0.8 + r.randf() * 1.6
+			add.call("boulder_01", p, s, Models.aabb("boulder_01").size.y * 0.3, 0.0)
+			collide.call(p, Models.aabb("boulder_01").size.x * s * 0.35, Models.aabb("boulder_01").size.y * s)
+		for p in pick.call(n.call(9, wm), Shape.ROAD_HALF + 3, Shape.B_MOUNT):
+			var nm2 := "rock_07" if r.randf() < 0.5 else "rock_09"
+			add.call(nm2, p, (0.4 + r.randf() * 0.9) / maxf(0.05, Models.aabb(nm2).size.y), 0.1, 160.0)
+		for p in pick.call(n.call(40, wm), Shape.ROAD_HALF + 2.5, Shape.B_MOUNT):
+			if Shape.ground_height(p.x, p.y) - Shape.road_y(p.y) < 60.0:
+				add.call("grass_medium_02", p, 0.8 + r.randf() * 0.6, 0.02, 80.0)
+		for p in pick.call(n.call(18, wm), Shape.ROAD_HALF + 8, Shape.B_MOUNT):
+			if Shape.ground_height(p.x, p.y) - Shape.road_y(p.y) < 50.0:
+				tree.call(p, 0.7 + r.randf() * 0.4)
+	var wv: float = bw[Shape.B_VOLC]
+	if wv > 0.02:
+		var rocks := ["moon_rock_01", "moon_rock_03", "moon_rock_05"]
+		for p in pick.call(n.call(16, wv), Shape.ROAD_HALF + 4, Shape.B_VOLC):
+			var nm: String = rocks[r.randi() % rocks.size()]
+			var sz: Vector3 = Models.aabb(nm).size
+			var want := 0.5 + r.randf() * 1.3 if r.randf() < 0.8 else 2.2 + r.randf() * 2.5 # Höhe in Metern
+			var s := want / maxf(0.05, sz.y)
+			add.call(nm, p, s, sz.y * 0.3, 0.0 if want > 2.0 else 220.0)
+			if s * sz.y > 0.6:
+				collide.call(p, maxf(sz.x, sz.z) * s * 0.35, sz.y * s)
+		for p in pick.call(n.call(2, wv), Shape.ROAD_HALF + 8, Shape.B_VOLC):
+			add.call("dead_quiver_trunk", p, 0.9 + r.randf() * 0.6, 0.05, 0.0)
+		for p in pick.call(n.call(0.8, wv), Shape.ROAD_HALF + 12, Shape.B_VOLC):
+			root.add_child(steam(Vector3(p.x, Shape.ground_height(p.x, p.y), p.y), 0.8 + r.randf() * 0.8))
+		for p in pick.call(n.call(0.6, wv), Shape.ROAD_HALF + 25, Shape.B_VOLC):
+			root.add_child(_lava_pool(p, 2.5 + r.randf() * 3.0))
+	for v in trees:
+		var list: Array = trees[v]
+		# 0 = volle Krone (nah), 1 = einfache Fassung (fern), 2 = nur Schatten (fester Kegel, viel günstiger)
+		for kind in 3:
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = Trees.shadow_mesh(v) if kind == 2 else Trees.fir(v, kind)[0]
+			mm.instance_count = list.size()
+			for i in list.size():
+				mm.set_instance_transform(i, list[i])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if kind == 0:
+				mmi.visibility_range_end = Trees.NEAR
+				mmi.visibility_range_end_margin = 15.0
+			elif kind == 1:
+				mmi.visibility_range_begin = Trees.NEAR
+				mmi.visibility_range_begin_margin = 15.0
+			else:
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				mmi.visibility_range_end = 190.0
+			root.add_child(mmi)
+
+
+static var _steam_mat: StandardMaterial3D
+static var _steam_proc: ParticleProcessMaterial
+static var _lava_mat: StandardMaterial3D
+
+
+# Dampfsäule (Fumarole, Kühlturm, heiße Quelle)
+static func steam(pos: Vector3, size: float) -> GPUParticles3D:
+	if _steam_mat == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(0.5, 0.0)
+		gt.width = 64
+		gt.height = 64
+		_steam_mat = StandardMaterial3D.new()
+		_steam_mat.albedo_texture = gt
+		_steam_mat.albedo_color = Color(0.92, 0.92, 0.9, 0.22)
+		_steam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_steam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_steam_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		_steam_mat.vertex_color_use_as_albedo = true
+		_steam_proc = ParticleProcessMaterial.new()
+		_steam_proc.direction = Vector3.UP
+		_steam_proc.spread = 12.0
+		_steam_proc.initial_velocity_min = 1.2
+		_steam_proc.initial_velocity_max = 2.2
+		_steam_proc.gravity = Vector3(0.3, 0.25, 0.0)
+		_steam_proc.scale_min = 0.8
+		_steam_proc.scale_max = 1.4
+		var sc := Curve.new()
+		sc.add_point(Vector2(0, 0.4))
+		sc.add_point(Vector2(1, 2.2))
+		var sct := CurveTexture.new()
+		sct.curve = sc
+		_steam_proc.scale_curve = sct
+		var fade := Gradient.new()
+		fade.set_color(0, Color(1, 1, 1, 0.0))
+		fade.add_point(0.15, Color(1, 1, 1, 1))
+		fade.set_color(fade.get_point_count() - 1, Color(1, 1, 1, 0))
+		var ft := GradientTexture1D.new()
+		ft.gradient = fade
+		_steam_proc.color_ramp = ft
+	var ps := GPUParticles3D.new()
+	ps.amount = 18
+	ps.lifetime = 4.5
+	ps.preprocess = 4.0
+	ps.process_material = _steam_proc
+	var q := QuadMesh.new()
+	q.size = Vector2(2.2, 2.2) * size
+	q.material = _steam_mat
+	ps.draw_pass_1 = q
+	ps.visibility_aabb = AABB(Vector3(-6, 0, -6) * size, Vector3(12, 16, 12) * size)
+	ps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ps.position = pos
+	ps.scale = Vector3.ONE * size
+	return ps
+
+
+# Glühender Lavatümpel, schmiegt sich an den Boden
+func _lava_pool(c: Vector2, rad: float) -> MeshInstance3D:
+	if _lava_mat == null:
+		_lava_mat = StandardMaterial3D.new()
+		_lava_mat.albedo_color = Color(0.35, 0.08, 0.02)
+		_lava_mat.emission_enabled = true
+		_lava_mat.emission = Color(1.0, 0.33, 0.05)
+		_lava_mat.emission_energy_multiplier = 2.4
+		_lava_mat.emission_texture = load("res://tex/rock_ground_02_diff.jpg")
+		_lava_mat.uv1_scale = Vector3(0.35, 0.35, 0.35)
+		_lava_mat.uv1_triplanar = true
+		_lava_mat.roughness = 0.6
+		_lava_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seg := 14
+	var pts := []
+	for i in seg:
+		var a := TAU * i / seg
+		var rr := rad * (0.75 + 0.25 * sin(a * 3.0 + c.x))
+		var px := c.x + cos(a) * rr
+		var pz := c.y + sin(a) * rr
+		pts.append(Vector3(px, Shape.ground_height(px, pz) + 0.06, pz))
+	var ctr := Vector3(c.x, Shape.ground_height(c.x, c.y) + 0.04, c.y)
+	for i in seg:
+		st.set_normal(Vector3.UP)
+		st.add_vertex(ctr)
+		st.set_normal(Vector3.UP)
+		st.add_vertex(pts[(i + 1) % seg])
+		st.set_normal(Vector3.UP)
+		st.add_vertex(pts[i])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _lava_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi

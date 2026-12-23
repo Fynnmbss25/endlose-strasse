@@ -337,6 +337,69 @@ var _steer := 0.0
 var _last_pos := Vector3.ZERO
 
 
+# Mehrspieler: Fahrzeug wird vom PC eines Mitspielers berechnet, hier nur nachgeführt
+var remote := false
+var net_ok := false # schon eine Position bekommen?
+var _net_pos := Vector3.ZERO
+var _net_rot := Quaternion.IDENTITY
+var _net_vel := Vector3.ZERO
+var _net_ang := Vector3.ZERO
+var _net_age := 0.0
+
+
+# c: [Ort, Drehung, Tempo, Drehtempo, Licht, Bremse, Motor an, Rutschen, Sprit, Motor, Leck, Hitze, Reifen]
+func net_state(c: Array) -> void:
+	_net_pos = c[0]
+	_net_rot = c[1]
+	_net_vel = c[2]
+	_net_ang = c[3]
+	_net_age = 0.0
+	lights = c[4]
+	braking = c[5]
+	engine_on = c[6]
+	slip = c[7]
+	fuel = c[8]
+	engine = c[9]
+	leak = c[10]
+	overheat = c[11]
+	for i in 4:
+		tires[i] = c[12][i]
+	if not net_ok:
+		net_ok = true
+		global_transform = Transform3D(Basis(_net_rot), _net_pos)
+		reset_physics_interpolation()
+
+
+# zwischen zwei Meldungen weiterrechnen und Abweichungen sanft ausgleichen
+func net_step(delta: float) -> void:
+	freeze = true
+	impact = 0.0
+	landing = 0.0
+	if not net_ok:
+		speed = 0.0
+		return
+	_net_age += delta
+	if _net_age > 0.5: # Verbindung hakt: nicht endlos weiterrollen
+		_net_vel = _net_vel.move_toward(Vector3.ZERO, 30.0 * delta)
+		_net_ang = Vector3.ZERO
+	_net_pos += _net_vel * delta
+	if _net_ang.length() > 0.001:
+		_net_rot = (Quaternion(_net_ang.normalized(), _net_ang.length() * delta) * _net_rot).normalized()
+	var k := 1.0 - exp(-delta * 9.0)
+	var p := global_position + _net_vel * delta
+	if p.distance_to(_net_pos) > 15.0:
+		global_transform = Transform3D(Basis(_net_rot), _net_pos)
+		reset_physics_interpolation()
+	else:
+		var q := global_basis.get_rotation_quaternion().slerp(_net_rot, k)
+		global_transform = Transform3D(Basis(q), p.lerp(_net_pos, k))
+	speed = _net_vel.dot(forward())
+	on_road = Shape.dist_to_road(global_position.x, global_position.z) < Shape.ROAD_HALF + 0.5
+	airborne = false
+	_last_pos = global_position
+	_prev_vel = Vector3.ZERO
+
+
 func _ready() -> void:
 	if not TYPES.has(type):
 		type = "coupe"
@@ -689,8 +752,8 @@ func update_visuals(night: float) -> void:
 	head_mat.emission_energy_multiplier = 6.0 if on else 0.0
 	tail_mat.emission_energy_multiplier = (5.0 if braking else 0.0) + (2.0 if on else 0.0)
 	smoke.emitting = engine < 40.0 and engine_on
-	var spd := linear_velocity.length()
-	dust.emitting = dust_enabled and spd > 4.0 and (not on_road or slip > 0.35) and not freeze
+	var spd := absf(speed) if remote else linear_velocity.length()
+	dust.emitting = dust_enabled and spd > 4.0 and (not on_road or slip > 0.35) and (remote or not freeze)
 	var dark := engine < 15.0
 	smoke.color_ramp.set_color(0, Color(0.18, 0.18, 0.18, 0.6) if dark else Color(0.55, 0.55, 0.55, 0.5))
 	night = night

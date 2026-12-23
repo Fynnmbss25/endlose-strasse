@@ -22,7 +22,7 @@ func spawn(id: String, item: Dictionary, pos: Vector3, yaw: float = 0.0, owner_i
 
 # Wirft einen Gegenstand aus der Hand (gehört danach dem Spieler, wird gespeichert)
 func drop(item: Dictionary, pos: Vector3, vel: Vector3) -> Dictionary:
-	var id := "d%d_%d" % [Time.get_ticks_msec(), drop_counter]
+	var id := "d%d_%d_%d" % [Time.get_ticks_msec(), drop_counter, randi() % 10000]
 	drop_counter += 1
 	var e := spawn(id, item, pos, randf() * TAU, "dropped")
 	e.vel = vel

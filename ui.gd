@@ -5,7 +5,7 @@ extends CanvasLayer
 # Benzinpreis steigt mit der Gefahrenstufe (und im Hardcore-Modus)
 var FUEL_PRICE: float:
 	get:
-		return snappedf(1.2 * g.price_mul(), 0.05)
+		return snappedf(1.8 * g.price_mul(), 0.05) # Grundpreis pro Liter
 var pick_hardcore := false # im Startmenü gewählter Modus für ein neues Spiel
 var btn_mode: Button
 var mode_info: Label
@@ -214,6 +214,7 @@ func _ready() -> void:
 	mv.add_child(save_info)
 	mv.add_child(btn_new)
 	btn_mode = _mbutton("", _toggle_mode)
+	mv.add_child(_mbutton("Mehrspieler", func(): open_mp(start_menu)))
 	mv.add_child(btn_mode)
 	mode_info = _label("", 15, Color(1, 0.9, 0.75, 0.7))
 	mode_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -244,6 +245,7 @@ func _ready() -> void:
 	btn_to_car = _mbutton("Zurück zum Auto", func(): g.return_to_car())
 	pv.add_child(btn_to_car)
 	pv.add_child(_mbutton("Auto auf die Straße stellen", func(): g.car_to_road()))
+	pv.add_child(_mbutton("Mehrspieler", func(): open_mp(pause_menu)))
 	pv.add_child(_menu_gap())
 	pv.add_child(_mbutton("Steuerung", func(): open_sub(controls_menu, pause_menu)))
 	pv.add_child(_mbutton("Audio", func(): open_audio(pause_menu)))
@@ -258,6 +260,7 @@ func _ready() -> void:
 	_build_audio_menu(theme_root)
 	_build_gfx_menu(theme_root)
 	_build_controls_menu(theme_root)
+	_build_mp_menu(theme_root)
 	dead_menu = _menu(theme_root, "ENDE DER\nFAHRT", "", 460, Color("#ff9b7a"))
 	var dv: VBoxContainer = dead_menu.get_meta("box")
 	dead_reason = _label("", 26, Color("#ffd0c0"))
@@ -267,7 +270,8 @@ func _ready() -> void:
 	dv.add_child(dead_reason)
 	dv.add_child(dead_stats)
 	dv.add_child(_menu_gap())
-	dv.add_child(_mbutton("Neue Fahrt beginnen", func(): g.restart_after_death(), true))
+	btn_dead = _mbutton("Neue Fahrt beginnen", func(): g.restart_after_death(), true)
+	dv.add_child(btn_dead)
 	dead_menu.visible = false
 
 
@@ -408,7 +412,7 @@ func _build_gfx_menu(theme_root: Control) -> void:
 	_gfx_row(box, "Schatten", func(): return Gfx.SHADOW_NAMES[Gfx.shadows],
 		func(): Gfx.shadows = cyc.call(Gfx.shadows, 4))
 	_gfx_row(box, "Kantenglättung", func(): return Gfx.AA_NAMES[Gfx.aa],
-		func(): Gfx.aa = cyc.call(Gfx.aa, 4))
+		func(): Gfx.aa = cyc.call(Gfx.aa, Gfx.AA_NAMES.size()))
 	_gfx_row(box, "Auflösung (niedriger = schneller)", func(): return Gfx.SCALE_NAMES[Gfx.scale_i],
 		func(): Gfx.scale_i = cyc.call(Gfx.scale_i, 4))
 	_gfx_row(box, "Umgebungsverdeckung (dunkle Ecken)", func(): return _onoff(Gfx.ssao),
@@ -529,6 +533,24 @@ var save_info: Label
 var pause_info: Label
 var btn_to_car: Button
 var controls_menu: Control
+var mp_menu: Control
+var mp_sub: Label
+var mp_code: Label
+var mp_name: LineEdit
+var mp_input: LineEdit
+var mp_offline: VBoxContainer # Eröffnen und Beitreten
+var mp_join: VBoxContainer
+var mp_online: VBoxContainer # Code, Mitspieler, Beenden
+var mp_lan: VBoxContainer
+var mp_people: VBoxContainer
+var mp_host: Button
+var mp_host_new: Button
+var mp_leave: Button
+var mp_wait: VBoxContainer # Gast wartet auf die Verbindung
+var mp_answer: Label
+var mp_back: VBoxContainer # Gastgeber: Antwort-Code eingeben
+var mp_back_in: LineEdit
+var btn_dead: Button
 var sub_back := {} # Untermenü -> Menü, zu dem „Zurück“ führt
 static var _fonts := {}
 
@@ -709,9 +731,174 @@ func close_sub(m: Control) -> void:
 	if not m.visible:
 		return
 	m.visible = false
+	if m == mp_menu:
+		g.net.stop_search()
 	var back: Control = sub_back.get(m)
 	if back and (back != pause_menu or g.state == "pause"):
 		back.visible = true
+
+
+# ---------------------------------------------------------------------------
+# Mehrspieler
+# ---------------------------------------------------------------------------
+func _edit(placeholder: String, max_len: int) -> LineEdit:
+	var e := LineEdit.new()
+	e.placeholder_text = placeholder
+	e.max_length = max_len
+	e.add_theme_font_size_override("font_size", 22)
+	e.add_theme_color_override("font_color", Color(1, 0.95, 0.88))
+	e.add_theme_color_override("font_placeholder_color", Color(1, 1, 1, 0.35))
+	e.add_theme_stylebox_override("normal", _mstyle(Color(0.05, 0.04, 0.03, 0.75), Color(1, 1, 1, 0.25), 3, 16))
+	e.add_theme_stylebox_override("focus", _mstyle(Color(0, 0, 0, 0), ACCENT, 4, 16))
+	return e
+
+
+func _build_mp_menu(theme_root: Control) -> void:
+	mp_menu = _menu(theme_root, "MEHRSPIELER", " ", 560)
+	mp_sub = mp_menu.get_meta("sub")
+	var box: VBoxContainer = mp_menu.get_meta("box")
+
+	mp_offline = VBoxContainer.new()
+	mp_offline.add_theme_constant_override("separation", 7)
+	box.add_child(mp_offline)
+	mp_offline.add_child(_section("Dein Name"))
+	mp_name = _edit("Name", 16)
+	mp_name.text = g.net.my_name
+	mp_name.text_changed.connect(func(t): g.net.set_player_name(t))
+	mp_offline.add_child(mp_name)
+	mp_offline.add_child(_section("Selbst eröffnen"))
+	mp_host = _mbutton("", _mp_host.bind(false), true)
+	mp_offline.add_child(mp_host)
+	mp_host_new = _mbutton("Neue Fahrt eröffnen", _mp_host.bind(true))
+	mp_offline.add_child(mp_host_new)
+	mp_join = VBoxContainer.new()
+	mp_join.add_theme_constant_override("separation", 7)
+	mp_offline.add_child(mp_join)
+	mp_join.add_child(_section("Bei Freunden mitfahren"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	mp_input = _edit("Code vom Gastgeber", 40)
+	mp_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mp_input.text_submitted.connect(func(t): g.net.join(t))
+	row.add_child(mp_input)
+	row.add_child(_mbutton("Beitreten", func(): g.net.join(mp_input.text)))
+	mp_join.add_child(row)
+	mp_lan = VBoxContainer.new()
+	mp_lan.add_theme_constant_override("separation", 5)
+	mp_join.add_child(mp_lan)
+
+	mp_wait = VBoxContainer.new()
+	mp_wait.add_theme_constant_override("separation", 7)
+	box.add_child(mp_wait)
+	mp_answer = _label("", 38, ROAD_YELLOW)
+	mp_answer.add_theme_font_override("font", _font(700, 2))
+	mp_wait.add_child(mp_answer)
+	mp_wait.add_child(_mbutton("Antwort-Code kopieren", func(): DisplayServer.clipboard_set(g.net.answer)))
+	mp_wait.add_child(_mbutton("Abbrechen", func(): g.net.cancel_join()))
+
+	mp_online = VBoxContainer.new()
+	mp_online.add_theme_constant_override("separation", 7)
+	box.add_child(mp_online)
+	mp_code = _label("", 38, ROAD_YELLOW)
+	mp_code.add_theme_font_override("font", _font(700, 2))
+	mp_online.add_child(mp_code)
+	var copy := _mbutton("Code kopieren", func():
+		DisplayServer.clipboard_set(g.net.code)
+		show_hint("Code kopiert", 2))
+	mp_online.add_child(copy)
+	mp_code.visibility_changed.connect(func(): copy.visible = mp_code.visible)
+	mp_back = VBoxContainer.new()
+	mp_back.add_theme_constant_override("separation", 7)
+	mp_online.add_child(mp_back)
+	mp_back.add_child(_section("Freund kommt nicht durch?"))
+	var brow := HBoxContainer.new()
+	brow.add_theme_constant_override("separation", 8)
+	mp_back_in = _edit("Sein Antwort-Code", 20)
+	mp_back_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mp_back_in.text_submitted.connect(func(t): g.net.call_back(t))
+	brow.add_child(mp_back_in)
+	brow.add_child(_mbutton("Verbinden", func(): g.net.call_back(mp_back_in.text)))
+	mp_back.add_child(brow)
+	mp_online.add_child(_section("Mitspieler"))
+	mp_people = VBoxContainer.new()
+	mp_people.add_theme_constant_override("separation", 5)
+	mp_online.add_child(mp_people)
+	mp_leave = _mbutton("", _mp_leave)
+	mp_online.add_child(mp_leave)
+
+	box.add_child(_menu_gap())
+	box.add_child(_mbutton("Zurück", func(): close_sub(mp_menu)))
+	mp_menu.visible = false
+	g.net.changed.connect(_mp_refresh)
+
+
+func open_mp(from: Control) -> void:
+	open_sub(mp_menu, from)
+	if g.state == "start":
+		g.net.start_search()
+	_mp_refresh()
+
+
+func _mp_refresh() -> void:
+	if not mp_menu.visible:
+		return
+	var net: Net = g.net
+	mp_sub.text = net.status if net.status != "" else "Bis zu 4 Spieler. Einer eröffnet die Fahrt und schickt den anderen seinen Code."
+	mp_wait.visible = net.joining and net.answer != ""
+	mp_answer.text = net.answer
+	mp_offline.visible = not net.active and not mp_wait.visible
+	mp_back.visible = net.is_host
+	mp_online.visible = net.active
+	var menu: bool = g.state == "start"
+	mp_join.visible = menu
+	mp_host.text = "Diese Fahrt für Freunde öffnen" if not menu else "Gespeicherte Fahrt eröffnen"
+	mp_host.visible = not menu or g.has_save
+	mp_host_new.visible = menu
+	mp_host_new.text = "Neue Fahrt eröffnen (%s)" % ("HARDCORE" if pick_hardcore else "Normal")
+	for b in [mp_host, mp_host_new]:
+		b.disabled = net.joining
+	for c in mp_lan.get_children():
+		c.queue_free()
+	for ip in net.found:
+		var f: Dictionary = net.found[ip]
+		var full: bool = f.players >= Net.MAX_PLAYERS
+		var b := _mbutton("Im Heimnetz: %s (%d/%d)" % [f.name, f.players, Net.MAX_PLAYERS], func(): net.connect_to(ip, f.port, f.pin))
+		b.disabled = net.joining or full
+		mp_lan.add_child(b)
+	mp_code.text = net.code
+	mp_code.visible = net.is_host
+	for c in mp_people.get_children():
+		c.queue_free()
+	for id in net.names:
+		var txt: String = net.names[id] + (" (Gastgeber)" if id == 1 else "")
+		if id == net.me():
+			mp_people.add_child(_label("%s – du" % txt, 19, Color(1, 0.95, 0.88)))
+		elif g.mode == "foot" and g.state == "pause":
+			mp_people.add_child(_mbutton("Zu %s springen" % net.names[id], func():
+				mp_menu.visible = false
+				g.goto_friend(id)))
+		else:
+			mp_people.add_child(_label(txt, 19, Color(1, 0.95, 0.88)))
+	mp_leave.text = "Mehrspieler beenden" if net.is_host else "Fahrt verlassen"
+
+
+func _mp_host(fresh: bool) -> void:
+	if g.state == "start":
+		if g.autostart:
+			return
+		mp_menu.visible = false
+		start_menu.visible = true
+		g.start_game(fresh)
+	if not g.net.host() and g.state == "pause":
+		_mp_refresh()
+
+
+func _mp_leave() -> void:
+	if g.net.is_host:
+		g.net.stop_host()
+		_mp_refresh()
+	else:
+		g.net.leave_to_menu("Du hast die Fahrt verlassen.")
 
 
 # Tastensymbol
@@ -1455,6 +1642,7 @@ func _small(text: String, cb: Callable, enabled: bool = true) -> Button:
 func _on_small(cb: Callable) -> void:
 	g.audio.play("ui")
 	cb.call()
+	g.net.share_open()
 	if kind != "":
 		render()
 
@@ -1860,6 +2048,7 @@ func _buy_upgrade(name: String) -> void:
 	g.money -= price
 	car.set_upgrade(name, car.lvl(name) + 1)
 	g.trunk.capacity = car.trunk_capacity()
+	g.net.send_vehicle(car, false, false)
 	g.audio.play("tool")
 	show_hint("%s eingebaut (Stufe %d)" % [Car.UPGRADES[name].name, car.lvl(name)], 2.5)
 
@@ -1896,5 +2085,6 @@ func _fill_car(budget: float) -> void:
 	var need := maxf(0.0, car.tank - car.fuel)
 	var liters := minf(need, minf(budget, g.money) / FUEL_PRICE)
 	car.fuel += liters
+	g.net.send_vehicle(car, false, false)
 	g.money = maxi(0, g.money - ceili(liters * FUEL_PRICE))
 	g.audio.play("pour")

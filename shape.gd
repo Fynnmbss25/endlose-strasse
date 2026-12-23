@@ -12,6 +12,7 @@ static var seed_value := DEFAULT_SEED
 static var _n := {}
 static var _site_cache := {}
 static var _raw_cache := {}
+static var _bseg: Array[int] = [] # Biom je Strecken-Abschnitt (wird beim Bedarf verlängert)
 # Schwierigkeit: mit der Strecke stehen immer weniger Gebäude an der Straße
 const DANGER_KM := 100.0 # ab hier volle Härte (im Hardcore schon nach 60 %)
 static var hardcore := false
@@ -36,6 +37,8 @@ const SIZES := {
 	"trailer": [7, 12], "ruin": [7, 7], "church": [12, 14], "store": [8, 7], "shack": [6, 6],
 	"radio": [8, 8], "camp": [9, 9], "junkyard": [13, 13], "mine": [10, 8], "silos": [8, 10],
 	"pumpjack": [8, 6], "drivein": [15, 12], "saloon": [8, 7], "busstop": [8, 7], "dealer": [15, 18],
+	"cabin": [9, 9], "sawmill": [14, 14], "ranger": [11, 12], "lodge": [12, 11], "lookout": [10, 9],
+	"geo": [17, 17], "observatory": [11, 11], "springs": [12, 11],
 }
 
 # [Wahrscheinlichkeit für einen Ort im Abschnitt, Gewichte der Gebäudearten]
@@ -46,10 +49,19 @@ const REGIONS := {
 }
 
 
+# Orte in Wald, Gebirge und Vulkanland: [Faktor für die Häufigkeit, Gewichte der Gebäudearten]
+const BIOME_SITES := {
+	B_FOREST: [0.85, [["cabin", 22], ["sawmill", 12], ["ranger", 10], ["gas", 12], ["house", 8], ["camp", 9], ["wreck", 7], ["rest", 7], ["diner", 4], ["motel", 4], ["garage", 4], ["store", 4], ["dealer", 2]]],
+	B_MOUNT: [0.7, [["lodge", 20], ["lookout", 14], ["mine", 14], ["gas", 12], ["shack", 7], ["wreck", 7], ["radio", 6], ["camp", 5], ["motel", 4], ["diner", 3], ["store", 3]]],
+	B_VOLC: [0.65, [["geo", 14], ["observatory", 12], ["springs", 14], ["gas", 12], ["wreck", 12], ["ruin", 10], ["radio", 6], ["shack", 5], ["camp", 4]]],
+}
+
+
 static func set_seed(s: int) -> void:
 	seed_value = s
 	_site_cache.clear()
 	_raw_cache.clear()
+	_bseg.clear()
 	_n.clear()
 
 
@@ -85,7 +97,12 @@ static func road_x(z: float) -> float:
 
 
 static func road_y(z: float) -> float:
-	return 6.5 * _noise("ry1", 1.0 / 600.0, 1).get_noise_1d(z) + 1.6 * _noise("ry2", 1.0 / 150.0, 1).get_noise_1d(z)
+	var y := 6.5 * _noise("ry1", 1.0 / 600.0, 1).get_noise_1d(z) + 1.6 * _noise("ry2", 1.0 / 150.0, 1).get_noise_1d(z)
+	# im Gebirge steigt die Straße zu einem Pass an
+	var wm: float = biome_weights(road_x(z), z)[B_MOUNT]
+	if wm > 0.0:
+		y += wm * (24.0 + 14.0 * _noise("rym", 1.0 / 900.0, 1).get_noise_1d(z))
+	return y
 
 
 static func road_slope(z: float) -> float:
@@ -93,9 +110,30 @@ static func road_slope(z: float) -> float:
 
 
 static func base_height(x: float, z: float) -> float:
+	var bw := biome_weights(x, z)
+	var n1 := _noise("h1", 1.0 / 400.0, 3).get_noise_2d(x, z)
+	var h := 0.0
+	if bw[B_DESERT] > 0.0:
+		h += bw[B_DESERT] * _desert_height(x, z, n1)
+	if bw[B_FOREST] > 0.0:
+		# Wald: sanft gewellte Hügel
+		h += bw[B_FOREST] * (14.0 * n1 + 2.5 * _noise("fdet", 1.0 / 70.0, 2).get_noise_2d(x, z))
+	if bw[B_MOUNT] > 0.0:
+		# Gebirge: die Straße läuft durch ein Tal, daneben steigen hohe, zerklüftete Berge an
+		var d := dist_to_road(x, z)
+		var ridge := 1.0 - absf(_noise("mt", 1.0 / 650.0, 4).get_noise_2d(x, z))
+		var amp := 18.0 + 175.0 * smooth(30.0, 300.0, d)
+		var lift := 24.0 + 14.0 * _noise("rym", 1.0 / 900.0, 1).get_noise_1d(z) # wie der Pass der Straße
+		h += bw[B_MOUNT] * (lift + 6.0 * n1 + ridge * ridge * amp + 3.0 * _noise("mtd", 1.0 / 40.0, 2).get_noise_2d(x, z))
+	if bw[B_VOLC] > 0.0:
+		h += bw[B_VOLC] * _volcano_height(x, z, n1)
+	return h
+
+
+static func _desert_height(x: float, z: float, n1: float) -> float:
 	# hügelige Wüste (etwas sanfter als ganz am Anfang); je Zone etwas anders, Salzpfanne eben
-	var h := 18.0 * _noise("h1", 1.0 / 400.0, 3).get_noise_2d(x, z) + 1.4 * _noise("h2", 1.0 / 45.0, 2).get_noise_2d(x, z)
-	var w := zone_weights(x, z)
+	var h := 18.0 * n1 + 1.4 * _noise("h2", 1.0 / 45.0, 2).get_noise_2d(x, z)
+	var w := _zone_raw(x, z)
 	if w[Z_SALT] > 0.0:
 		h *= 1.0 - 0.9 * w[Z_SALT] # Salzpfanne: topfeben
 	if w[Z_DUNE] > 0.0:
@@ -107,20 +145,103 @@ static func base_height(x: float, z: float) -> float:
 	return h
 
 
+# Vulkanland: zerrissene Lavafelder und einzelne Vulkankegel mit Krater abseits der Straße
+static func _volcano_height(x: float, z: float, n1: float) -> float:
+	var h := 6.0 * n1 + 1.8 * _noise("lava", 1.0 / 22.0, 2).get_noise_2d(x, z)
+	var cell := 720.0
+	var cx := floori(x / cell)
+	var cz := floori(z / cell)
+	for gx in range(cx - 1, cx + 2):
+		for gz in range(cz - 1, cz + 2):
+			var r := rng(gx, gz, 4242)
+			var px := (gx + 0.2 + r.randf() * 0.6) * cell
+			var pz := (gz + 0.2 + r.randf() * 0.6) * cell
+			if dist_to_road(px, pz) < 170.0:
+				continue
+			var R := 170.0 + r.randf() * 110.0
+			var H := 70.0 + r.randf() * 70.0
+			var dd := Vector2(x - px, z - pz).length()
+			if dd >= R:
+				continue
+			var k := 1.0 - dd / R
+			var cone := H * pow(k, 1.4)
+			# Krater oben
+			var cr := R * 0.13
+			if dd < cr:
+				cone -= (1.0 - dd / cr) * H * 0.22
+			h += cone
+	return h
+
+
 # ---------------------------------------------------------------------------
-# Landschaftszonen: wechseln sich entlang der Straße ab (je etwa 1 bis 2 km)
+# Biome: große Abschnitte entlang der Straße (je etwa 4 km), mit weichen Übergängen
+# ---------------------------------------------------------------------------
+const B_DESERT := 0
+const B_FOREST := 1
+const B_MOUNT := 2
+const B_VOLC := 3
+const BIOME_NAMES := ["Wüste", "Nadelwald", "Gebirge", "Vulkanland"]
+const BIOME_LEN := 4200.0
+const BIOME_BLEND := 500.0
+
+
+# Biom des Abschnitts s (die ersten gut 4 km sind immer Wüste, nie zweimal dasselbe hintereinander)
+static func biome_of_seg(s: int) -> int:
+	if s <= 0:
+		return B_DESERT
+	while _bseg.size() <= s:
+		var k := _bseg.size()
+		if k == 0:
+			_bseg.append(B_DESERT)
+			continue
+		var r := rng(k, 555)
+		_bseg.append((_bseg[k - 1] + 1 + r.randi() % 3) % 4)
+	return _bseg[s]
+
+
+static func biome_weights(x: float, z: float) -> PackedFloat32Array:
+	# Grenzen leicht gewellt, damit sie nicht als gerade Linie quer übers Land laufen
+	var zz := -z + 220.0 * _noise("bwarp", 1.0 / 900.0, 1).get_noise_2d(x * 0.5, z)
+	var s := floori(zz / BIOME_LEN)
+	var f := zz - s * BIOME_LEN
+	var w := PackedFloat32Array([0, 0, 0, 0])
+	var t := smooth(BIOME_LEN - BIOME_BLEND, BIOME_LEN, f)
+	w[biome_of_seg(s)] += 1.0 - t
+	w[biome_of_seg(s + 1)] += t
+	return w
+
+
+static func biome_at(x: float, z: float) -> int:
+	var w := biome_weights(x, z)
+	var best := 0
+	for k in 4:
+		if w[k] > w[best]:
+			best = k
+	return best
+
+
+# ---------------------------------------------------------------------------
+# Landschaftszonen der Wüste: wechseln sich entlang der Straße ab (je etwa 1 bis 2 km)
 # ---------------------------------------------------------------------------
 const Z_SALT := 0
 const Z_DUNE := 1
 const Z_STEPPE := 2
 const Z_ROCK := 3
 const Z_RED := 4
-const ZONE_NAMES := ["Salzpfanne", "Dünen", "Buschsteppe", "Steinwüste", "Rote Erde"]
+const ZONE_NAMES := ["Salzpfanne", "Dünen", "Buschsteppe", "Steinwüste", "Rote Erde", "Nadelwald", "Gebirge", "Vulkanland"]
 const ZONE_BOUNDS := [-0.38, -0.18, 0.05, 0.28]
 
 
-# Anteile der fünf Zonen an einer Stelle (Summe 1, weiche Übergänge)
+# Anteile der fünf Wüstenzonen an einer Stelle (Summe = Anteil der Wüste, weiche Übergänge)
 static func zone_weights(x: float, z: float) -> PackedFloat32Array:
+	var w := _zone_raw(x, z)
+	var wd: float = biome_weights(x, z)[B_DESERT]
+	for k in 5:
+		w[k] *= wd
+	return w
+
+
+static func _zone_raw(x: float, z: float) -> PackedFloat32Array:
 	var n := _noise("zone", 1.0 / 4000.0, 2).get_noise_2d(x * 0.35, z)
 	# Grenzen so gewählt, dass etwa 10 % Salz, 20 % Dünen, 25 % Steppe, 25 % Stein, 20 % rote Erde
 	var t := PackedFloat32Array()
@@ -132,7 +253,11 @@ static func zone_weights(x: float, z: float) -> PackedFloat32Array:
 	return w
 
 
+# Zone für Anzeige: 0 bis 4 Wüstenzonen, 5 Nadelwald, 6 Gebirge, 7 Vulkanland
 static func zone_at(x: float, z: float) -> int:
+	var b := biome_at(x, z)
+	if b != B_DESERT:
+		return 4 + b
 	var w := zone_weights(x, z)
 	var best := 0
 	for k in 5:
@@ -164,13 +289,20 @@ static func _raw_type(i: int) -> String:
 		return _raw_cache[i]
 	var r := rng(i, 78)
 	var reg: Array = REGIONS[region(i)]
+	var chance: float = reg[0]
+	var table: Array = reg[1]
+	var zi := -(i + 0.5) * SLOT
+	var b := biome_at(road_x(zi), zi)
+	if b != B_DESERT:
+		chance *= BIOME_SITES[b][0]
+		table = BIOME_SITES[b][1]
 	var t := ""
-	if r.randf() < reg[0] * site_factor(i):
+	if r.randf() < chance * site_factor(i):
 		var total := 0.0
-		for e in reg[1]:
+		for e in table:
 			total += e[1]
 		var x := r.randf() * total
-		for e in reg[1]:
+		for e in table:
 			x -= e[1]
 			if x <= 0.0:
 				t = e[0]
