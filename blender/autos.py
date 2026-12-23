@@ -40,6 +40,8 @@ CARS = {
         sides=[(0, .27, (.035, .26)), (.27, .63, None), (.63, 1, None)], doors=[(1.92, .92)], eye=(.40, 1.62, 1.16), roofmat='Lack2', gmat='Lack2'),
 }
 ST = 'coupe'
+import autos2
+CARS.update(autos2.neu(CARS))  # style: Grundform, alles andere sind eigene Maße
 
 
 def mirx(p):
@@ -60,6 +62,8 @@ def build(name, outdir):
     global ST
     ST = name
     d = CARS[name]
+    full, name = name, d.get('style', name)
+    offen, face = d.get('open'), d.get('face')
     mats = make_mats(d['colors'])
     wz = d['L'] * .29
     wr = d['wr']
@@ -71,7 +75,7 @@ def build(name, outdir):
     wi = xb - .045
     floor = Bf(0) + .07
     z0, z1 = d['z0'], d['z1']
-    Ra = wr + (.10 if name in ('suv', 'pickup') else .058)
+    Ra = d.get('Ra') or wr + (.10 if name in ('suv', 'pickup') else .058)
     pick, van, suv, cp, sed = (name == n for n in ('pickup', 'van', 'suv', 'coupe', 'sedan'))
 
     # --- Ausschnitte ---------------------------------------------------------
@@ -89,7 +93,7 @@ def build(name, outdir):
     if pick:
         c = Part('c'); c.extrude([(-.37, .5), (-.37, 1.5), (-.42, 1.5), (-.42, .5)], -1.2, 1.2, 'Unterboden'); cuts.append(c)
         c = Part('c'); c.extrude([(-.48, .66), (-.48, 1.5), (-2.45, 1.5), (-2.45, .66)], -.80, .80, 'Lack'); cuts.append(c)
-    gr = {'coupe': (.62, .10, .60), 'sedan': (.42, .20, .62), 'suv': (.46, .22, .84), 'pickup': (.60, .16, .74), 'van': (0, 0, 0)}[name]
+    gr = d.get('gr') or {'coupe': (.62, .10, .60), 'sedan': (.42, .20, .62), 'suv': (.46, .22, .84), 'pickup': (.60, .16, .74), 'van': (0, 0, 0)}[name]
     if gr[0]:
         c = Part('c'); c.rbox((gr[0] * 2, gr[1] * 2, .5), (0, gr[2], z1 + .25 - (.07 if not sed else .16) - (.05 if cp else 0)), 'Schwarz', .03 if not sed else .12, 4); cuts.append(c)
     cut(body, cuts, mats)
@@ -101,7 +105,7 @@ def build(name, outdir):
     # --- Dach und Fensterrahmen ------------------------------------------------
     cr = d['crownr']
     bbf, btf = (.10, .07) if not sed else (.13, .12)
-    bbr = {'coupe': .10, 'sedan': .14, 'suv': .015, 'pickup': .02, 'van': .03}[name]
+    bbr = .03 if d.get('longroof') else {'coupe': .10, 'sedan': .14, 'suv': .015, 'pickup': .02, 'van': .03}[name]
     btr = bbr * .7
     fb = lambda s: V(xb * s, belt - .03 + .05 * (1 - s * s), cowl + bbf * (1 - s * s))
     ft = lambda s: V(xt * s, roof + cr * (1 - s * s), wt + btf * (1 - s * s))
@@ -130,15 +134,17 @@ def build(name, outdir):
         z = zc + (p.z - zc) * (1 + .05 / abs(wt - rr))
         y = p.y + .022 + .02 * sin(pi * t) - .05 * abs(s)**9 - .045 * abs(2 * t - 1)**14
         return V(x, y, z)
-    trim = {'coupe': 'Chrom', 'sedan': 'Chrom', 'suv': None, 'pickup': None, 'van': None}[name]
+    trim = None if 'trims' in d else {'coupe': 'Chrom', 'sedan': 'Chrom', 'suv': None, 'pickup': None, 'van': None}[name]
     gm = d['gmat']
-    A.grid(roofp, 26, 22, d['roofmat'], .022, 'Himmel')
+    if not offen:
+        A.grid(roofp, 26, 22, d['roofmat'], .022, 'Himmel')
     m = .055
     A.window(front, (0, 1, 0, 1), (m, 1 - m, .10, .93), (.05, .09), gm, 'Glas', trim='Chrom', n=12, glasspart=G)
-    A.window(rear, (0, 1, 0, 1), {'coupe': (.07, .93, .10, .92), 'sedan': (.10, .90, .14, .88), 'suv': (.10, .90, .16, .88), 'pickup': (.10, .90, .20, .88), 'van': (.14, .86, .24, .84)}[name],
+    if not offen:
+      A.window(rear, (0, 1, 0, 1), {'coupe': (.07, .93, .10, .92), 'sedan': (.10, .90, .14, .88), 'suv': (.10, .90, .16, .88), 'pickup': (.10, .90, .20, .88), 'van': (.14, .86, .24, .84)}[name],
              (.07, .12), gm, 'Glas', trim=trim, n=12, glasspart=G)
     v0, v1 = {'coupe': (.12, .90), 'sedan': (.12, .89), 'suv': (.10, .88), 'pickup': (.10, .88), 'van': (.14, .84)}[name]
-    for u0, u1, h in d['sides']:
+    for u0, u1, h in d['sides'] if not offen else []:
         if h:
             r = (.03, .10) if u1 - u0 > .5 else (.018, .10)
             if cp and u0 > 0:
@@ -148,25 +154,27 @@ def build(name, outdir):
             A.window(sideL, (u0, u1, 0, 1), (h[0], h[1], v0, v1b), r, gm, 'Glas', trim=trim, glasspart=G)
             A.window(sideR, (1 - u1, 1 - u0, 0, 1), (1 - h[1], 1 - h[0], v0, v1b), r, gm, 'Glas', trim=trim, glasspart=G)
         else:
-            A.grid(lambda a, b: sideL(u0 + (u1 - u0) * a, b), 8, 8, gm, .03, 'Himmel')
-            A.grid(lambda a, b: sideR(1 - u1 + (u1 - u0) * a, b), 8, 8, gm, .03, 'Himmel')
+            A.grid(lambda a, b, u0=u0, u1=u1: sideL(u0 + (u1 - u0) * a, b), 8, 8, gm, .03, 'Himmel')
+            A.grid(lambda a, b, u0=u0, u1=u1: sideR(1 - u1 + (u1 - u0) * a, b), 8, 8, gm, .03, 'Himmel')
     # Säulenkanten rund
     for s in (1, -1):
-        for a, b, r in ((V(xb * s, belt - .03, cowl), V(xt * s, roof - .012, wt), .021), (V(xb * s, belt - .03, rb), V(xt * s, roof - .012, rr), .026)):
+        for a, b, r in ((V(xb * s, belt - .03, cowl), V(xt * s, roof - .012, wt), .021), (V(xb * s, belt - .03, rb), V(xt * s, roof - .012, rr), .026))[:1 if offen else 2]:
             A.tube([a.lerp(b, t / 6) + V(s * (.006 + .018 * sin(pi * min(1, t / 6 * .9))), 0, .008 if a.z > 0 and b.z > a.z - 1 and b.z == wt else -.008) for t in range(7)], r, gm, 12)
             di = V(-s * .030, 0, -.022 if b.z == wt else .022)
             I.tube([a.lerp(b, t / 6) + di + V(s * .018 * sin(pi * min(1, t / 6 * .9)), 0, 0) for t in range(7)], .024, 'Himmel', 10)
         # Regenrinne
-        A.tube([V(s * (xt * 1.045 + .004), roof - .012 + .02 * sin(pi * t / 10), wt + (rr - wt) * t / 10) for t in range(11)], .008, 'Chrom' if trim else gm, 6)
+        if not offen: A.tube([V(s * (xt * 1.045 + .004), roof - .012 + .02 * sin(pi * t / 10), wt + (rr - wt) * t / 10) for t in range(11)], .008, 'Chrom' if trim else gm, 6)
         # Fensterschacht: Leiste am Fuß der Scheiben
         A.tube([V(s * (xb + .014), belt - .002, cowl + (rb - cowl) * t / 12) for t in range(13)], .012, 'Chrom' if not suv and not van else 'Schwarz', 8, flat=.7)
     # Dachhimmel ringsum abdecken
-    for fn, dz in ((ft, -.022), (rtf, .022)):
+    if offen:
+        A.tube([ft(s / 8) for s in range(-8, 9)], .022, 'Chrom', 10)
+    for fn, dz in ((ft, -.022), (rtf, .022)) if not offen else []:
         I.tube([fn(s / 8 * .97) + V(0, -.016, dz) for s in range(-8, 9)], .024, 'Himmel', 10)
-    for s in (1, -1):
+    for s in (1, -1) if not offen else []:
         I.tube([V(s * (xt - .024 + .02 * sin(pi * min(1, .9))), roof - .018, wt + (rr - wt) * t / 10) for t in range(11)], .026, 'Himmel', 10)
     A.tube([fb(s / 8) + V(0, .008, .016) for s in range(-8, 9)], .014, 'Gummi', 8)
-    A.tube([rbf(s / 8) + V(0, .008, -.012) for s in range(-8, 9)], .014, 'Gummi', 8)
+    if not offen: A.tube([rbf(s / 8) + V(0, .008, -.012) for s in range(-8, 9)], .014, 'Gummi', 8)
 
     # --- Fugen, Leisten, Radläufe ------------------------------------------------
     gap = lambda kind, pts, s=1: A.strip(*pj.line(kind, pts, s, .03), .009, .001, 'Schwarz', lift=.0008)
@@ -199,14 +207,14 @@ def build(name, outdir):
                     P.append(h[0]); N.append((h[1] + V(s, 0, 0)).normalized())
             A.strip(P, N, {'suv': .07, 'pickup': .035}.get(name, .026), {'suv': .035, 'pickup': .014}.get(name, .008), {'suv': 'Schwarz', 'sedan': 'Chrom', 'coupe': 'Chrom'}.get(name, 'Lack'))
         # Zierleisten
-        ty = {'coupe': None, 'sedan': .72, 'suv': None, 'pickup': .80, 'van': 1.10}[name]
+        ty = d['ziel'] if 'ziel' in d else d['belty'] if 'belty' in d else {'coupe': None, 'sedan': .72, 'suv': None, 'pickup': .80, 'van': 1.10}[name]
         if ty:
             segs = [(z1 - .30, z0 + .28)] if ty > wr + Ra + .03 else [(wz - Ra - .04, -wz + Ra + .04)]
             for a, b in segs:
                 A.strip(*pj.line('side', [(ty, a), (ty, b)], s, .06), .026, .011, 'Chrom')
         # Schweller
         A.strip(*pj.line('side', [(Bf(0) + .055, wz - Ra - .03), (Bf(0) + .055, -wz + Ra + .03)], s, .06), .06, .012, {'coupe': 'Schwarz', 'suv': 'Schwarz', 'van': 'Schwarz'}.get(name, 'Chrom'))
-        if suv or pick:  # Trittbrett
+        if (suv or pick) and d.get('boards', True):  # Trittbrett
             A.rbox((.16, .04, (wz - Ra) * 2 - .12), (s * (Wf(0) + .03), Bf(0) - .01, 0), 'Schwarz', .015)
             for q in range(3):
                 A.rbox((.012, .006, (wz - Ra) * 2 - .2), (s * (Wf(0) + .0 + q * .035), Bf(0) + .012, 0), 'Stahl', .002, 1)
@@ -222,18 +230,18 @@ def build(name, outdir):
         else:
             A.lathe([(-.045, .001), (-.045, .058), (-.02, .064), (.02, .050), (.045, .020), (.05, .001)], ['Stahl', 'Chrom', 'Chrom', 'Chrom', 'Chrom'], 24, zmx(mp))
     # Haube und Heckklappe
-    if not van:
-        hx = {'coupe': .70, 'sedan': .52, 'suv': .74, 'pickup': .66}[name]
+    if not van and d.get('hood', True):
+        hx = d['hood'][0] if 'hood' in d else {'coupe': .70, 'sedan': .52, 'suv': .74, 'pickup': .66}[name]
         za, zb = cowl + bbf + .07, z1 - .17
         gap('top', [(-hx, za), (-hx * .96, zb), (hx * .96, zb), (hx, za), (-hx, za)])
         for s in (1, -1):  # Scharniere und Lufteinlass vor der Scheibe
             P, N = pj.line('top', [(s * .18, cowl + bbf + .035), (s * .50, cowl + bbf * .8 + .02)], step=.04)
             A.strip(P, N, .035, .004, 'Schwarz')
-    if cp or sed:
-        dx = .66 if cp else .50
+    if (cp or sed) and d.get('lid', True) and not offen:
+        dx = d['lid'] if 'lid' in d else .66 if cp else .50
         gap('top', [(-dx, rb - bbr - .05), (dx, rb - bbr - .05), (dx * .95, z0 + .14), (-dx * .95, z0 + .14), (-dx, rb - bbr - .05)])
     # Scheibenwischer
-    for x in (-.42, .10) if not van else (-.40, .12):
+    for x in (-xb * .52, xb * .12) if not van else (-xb * .48, xb * .14):
         u = (x / xb + 1) / 2
         a = front(u, .04); b = front(min(.95, u + .27), .16)
         n = V(0, .5, .8)
@@ -242,7 +250,7 @@ def build(name, outdir):
 
     # --- Gesicht -----------------------------------------------------------------
     zf = lambda x, y: pj.front(x, y)
-    hl = {'coupe': ((.70, .60, .082), (.50, .60, .082)), 'sedan': ((.56, .74, .100),), 'suv': ((.62, .84, .10),), 'pickup': ((.70, .78, .100),), 'van': ((.60, .78, .115),)}[name]
+    hl = d['hl'] if 'hl' in d else {'coupe': ((.70, .60, .082), (.50, .60, .082)), 'sedan': ((.56, .74, .100),), 'suv': ((.62, .84, .10),), 'pickup': ((.70, .78, .100),), 'van': ((.60, .78, .115),)}[name]
     for s in (1, -1):
         for x, y, r in hl:
             h = zf(x * s, y)
@@ -250,14 +258,18 @@ def build(name, outdir):
             A.lathe([(-.16 if not van else -.05, r * 1.05), (-.01, r * 1.18), (.016, r * 1.16), (.024, r * 1.06), (.008, r * .97)], ['Lack', 'Chrom', 'Chrom', 'Chrom'], 32, zmx((s * x, y, z)))
             A.lathe([(.006, r * .98), (.022, r * .86), (.034, r * .6), (.040, r * .3), (.042, .001)], 'Scheinwerfer', 32, zmx((s * x, y, z)))
         # Blinker
-        bx, by = {'coupe': (.66, .41), 'sedan': (.60, .57), 'suv': (.62, .66), 'pickup': (.72, .60), 'van': (.62, .98)}[name]
+        if 'blinker' in d and not d['blinker']:
+            continue
+        bx, by = d.get('blinker') or {'coupe': (.66, .41), 'sedan': (.60, .57), 'suv': (.62, .66), 'pickup': (.72, .60), 'van': (.62, .98)}[name]
         h = zf(bx * s, by)
         if h:
             A.lathe([(-.03, .046), (.008, .046), (.012, .038)], 'Chrom', 20, zmx(h[0]))
             A.lathe([(.008, .039), (.022, .028), (.026, .001)], 'Blinker', 20, zmx(h[0]))
     gx, gy, gc = gr
     bars = lambda ys, w, h, x, mat='Chrom', dz=.0: [A.strip([p + V(0, 0, dz) for p in pj.line('front', [(-x, y), (x, y)], step=.06)[0]], pj.line('front', [(-x, y), (x, y)], step=.06)[1], w, h, mat) for y in ys]
-    if cp:
+    if face:
+        pass
+    elif cp:
         bars([gc - .07 + i * .028 for i in range(6)], .008, .008, gx - .01, 'Stahl', -.055)
         A.rbox((.012, .19, .02), (0, gc, z1 - .03), 'Chrom', .004)
         P, N = pj.line('front', [(-gx - .01, gc + gy + .008), (gx + .01, gc + gy + .008)], step=.05); A.strip(P, N, .016, .012, 'Chrom')
@@ -267,12 +279,12 @@ def build(name, outdir):
             h = pj.top(x, 1.375); A.rbox((.16, .022, .012), h[0] + V(0, .010, 0), 'Schwarz', .003)
         for x in (-.17, -.10, .10, .17):  # Rallyestreifen
             pass
-        for s in (1, -1):
+        for s in (1, -1) if d.get('stripes', True) else []:
             P, N = pj.line('top', [(s * .13, z1 - .16), (s * .13, cowl + bbf + .08)], step=.06); A.strip(P, N, .15, .0012, 'Weiss')
             P, N = pj.line('top', [(s * .13, rb - bbr - .06), (s * .13, z0 + .12)], step=.06); A.strip(P, N, .15, .0012, 'Weiss')
             sp = [roofp(t / 14, (s * .13 / (xt * 1.045) + 1) / 2) for t in range(1, 14)]; A.strip([p + V(0, .0005, 0) for p in sp], V(0, 1, 0), .15, .0012, 'Weiss')
     elif sed:
-        bars([gc - .15 + i * .05 for i in range(7)], .016, .014, .385, 'Chrom', -.022)
+        bars([gc - gy * .75 + i * gy * .25 for i in range(7)], .016, .014, gx - .035, 'Chrom', -.022)
         loop = round_poly([(0, gc + gy + .01), (gx + .01, gc + gy + .01), (gx + .01, gc - gy - .01), (0, gc - gy - .01)], [0, .13, .13, 0], 8, 3)
         loop = loop + [Vector((-p[0], p[1])) for p in loop[-2:0:-1]]
         hs = [zf(p[0], p[1]) for p in loop]
@@ -307,44 +319,49 @@ def build(name, outdir):
     for f in (1, -1):
         ze = z1 if f > 0 else z0
         W_ = (Wf(ze - f * .25) + .03)
-        by = {'coupe': .455, 'sedan': .46, 'suv': .52, 'pickup': .54, 'van': .43}[name]
+        by = d.get('by') or {'coupe': .455, 'sedan': .46, 'suv': .52, 'pickup': .54, 'van': .43}[name]
         off = .035
         pts = round_poly([(-W_, ze - f * .34), (-W_, ze + f * off - f * .06), (0, ze + f * (off + .025)), (W_, ze + f * off - f * .06), (W_, ze - f * .34)], [0, .16, .9, .16, 0], 8, 3)
         mat = 'Schwarz' if suv else ('Weiss' if van else 'Chrom')
-        A.tube([(p[0], by, p[1]) for p in pts], .024, mat, 12, up=(0, 1, 0), flat=2.6 if not cp else 1.9)
-        if sed or pick:
+        if d.get('bumper', True): A.tube([(p[0], by, p[1]) for p in pts], .024, mat, 12, up=(0, 1, 0), flat=2.6 if not cp else 1.9)
+        if (sed or pick) and full != 'mini':
             for x in (-.34, .34):
                 A.rbox((.06, .19, .06), (x, by + .02, ze + f * (off + .03)), 'Chrom', .026, 4)
         # Kennzeichen
-        py = by if f > 0 else {'coupe': .62, 'sedan': .66, 'suv': .52, 'pickup': .54, 'van': .60}[name]
+        py = by if f > 0 else d.get('platey') or {'coupe': .62, 'sedan': .66, 'suv': .52, 'pickup': .54, 'van': .60}[name]
         h = pj.rear(0, py) if f < 0 else None
         pz = ze + f * (off + .055) if (f > 0 or suv or pick) else h[0].z - .012
+        if not d.get('bumper', True):
+            pz = (pj.front(0, py) if f > 0 else pj.rear(0, py))[0].z + f * .012
         px = 0 if not (suv and f < 0) else .5
         A.rbox((.40, .10, .008), (px, py, pz), 'Schild', .003, 1)
         mx = Matrix.Translation((px, py, pz + f * .005)) @ Matrix.Rotation(0 if f > 0 else pi, 4, 'Y')
-        A.text({'coupe': 'ES·V8 71', 'sedan': 'ES·OM 58', 'suv': 'ES·4X 69', 'pickup': 'ES·PU 63', 'van': 'ES·BU 67'}[name], .085, mx, 'Schwarz', .001)
+        A.text(d.get('plate') or {'coupe': 'ES·V8 71', 'sedan': 'ES·OM 58', 'suv': 'ES·4X 69', 'pickup': 'ES·PU 63', 'van': 'ES·BU 67'}[name], .085, mx, 'Schwarz', .001)
 
     # --- Heck ------------------------------------------------------------------------
     for s in (1, -1):
-        if cp:
+        if full == 'lambo':
+            pass
+        elif cp:
             for i in range(3):
-                h = pj.rear(s * (.40 + i * .145), .70)
+                h = pj.rear(s * (.40 + i * .145) * (.92 if offen else 1), d.get('tail', .70))
                 A.rbox((.125, .10, .03), h[0], 'Chrom', .012, 3); A.rbox((.105, .08, .03), h[0] - V(0, 0, .006), 'Ruecklicht', .010, 3)
         elif sed:
-            h = pj.rear(s * .56, .72)
+            tx, ty_ = d.get('tail', (.56, .72))
+            h = pj.rear(s * tx, ty_)
             A.lathe([(-.08, .072), (.02, .072), (.028, .060)], 'Chrom', 28, zmx(h[0], 0, pi)); A.lathe([(.02, .062), (.045, .040), (.052, .001)], 'Ruecklicht', 28, zmx(h[0], 0, pi))
         else:
-            x, y, hh = {'suv': (.80, .86, .20), 'pickup': (.845, .84, .20), 'van': (.74, .86, .24)}[name]
+            x, y, hh = d.get('tailbox') or {'suv': (.80, .86, .20), 'pickup': (.845, .84, .20), 'van': (.74, .86, .24)}[name]
             h = pj.rear(s * x, y)
             A.rbox((.105, hh, .03), h[0], 'Chrom' if not suv else 'Schwarz', .012, 3)
             A.rbox((.085, hh * .62, .03), h[0] + V(0, -hh * .15, -.008), 'Ruecklicht', .010, 3)
             A.rbox((.085, hh * .24, .03), h[0] + V(0, hh * .33, -.008), 'Blinker', .008, 3)
-        A.tube([V(s * .45, .27, z0 + .5), V(s * .45, .26, z0 - .02)] if cp else [V(.45, .27, z0 + .5), V(.45, .26, z0 - .02)], .030, 'Stahl', 14, caps=True)
-    if cp:
+        if full not in ('lambo', 'buggy'): A.tube([V(s * .45, .27, z0 + .5), V(s * .45, .26, z0 - .02)] if cp else [V(.45, .27, z0 + .5), V(.45, .26, z0 - .02)], .030, 'Stahl', 14, caps=True)
+    if cp and full in ('coupe', 'cabrio'):
         A.strip(*pj.line('rear', [(-.77, .79), (.77, .79)], step=.06), .012, .008, 'Chrom')
         yh = pj.top(0, z0 + .16)[0].y
-        A.extrude([(z0 + .30, yh - .02), (z0 + .14, yh + .045), (z0 + .085, yh + .050), (z0 + .08, yh + .030), (z0 + .09, yh - .03)], -.74, .74, 'Lack', nx=10, bow=-.03)  # Abrisskante
-    if suv or van:
+        if not offen: A.extrude([(z0 + .30, yh - .02), (z0 + .14, yh + .045), (z0 + .085, yh + .050), (z0 + .08, yh + .030), (z0 + .09, yh - .03)], -.74, .74, 'Lack', nx=10, bow=-.03)  # Abrisskante
+    if (suv or van) and not offen:
         gap('rear', [(0, belt - .02), (0, .46)]) if van else None
         gap('rear', [(-.72, belt - .02), (-.72, .50), (.72, .50), (.72, belt - .02)])
         h = pj.rear(.10 if van else -.60, 1.0); A.rbox((.10, .028, .025), h[0] - V(0, 0, .012), 'Chrom', .008, 3)
@@ -365,25 +382,26 @@ def build(name, outdir):
             for z in (-.75, -1.95):
                 A.rbox((.03, .36, .05), (s * .80, .88, z), 'Lack', .008)
         A.rbox((1.60, .03, .06), (0, 1.09, -.45), 'Lack', .012, 3)
-    if suv:  # Reserverad
+    if suv and d.get('spare', True):  # Reserverad
         wheel(A, name, wr * .92, Matrix.Translation((-.12, .92, z0 - .125)) @ Matrix.Rotation(pi / 2, 4, 'Y'))
         A.rbox((.10, .10, .10), (-.12, .92, z0 - .03), 'Schwarz', .01)
         A.tube([V(xt * .98 + .02, 1.0, cowl + .12), V(xt * 1.06 + .06, 1.25, cowl + .02), V(xt + .10, 1.92, wt + .05), V(xt + .02, 1.97, wt - .10)], .024, 'Schwarz', 10)  # Schnorchel
-    if van:
-        for z in (.86, -.40):  # Schiebetür
+    if van and not d.get('bus'):
+        for z in (.86, -.40) if d.get('schiebe', True) else []:  # Schiebetür
             gap('side', [(belt - .02, z), (.40, z)], -1)
         for s in (1, -1):
-            for q in range(5):  # Lüftungsschlitze
+            for q in range(5 if d.get('schlitze', True) else 0):  # Lüftungsschlitze
                 p = sideL(.88 + 0, .55 + q * .06)
                 A.rbox((.012, .016, .30), (s * (p.x + .004), p.y, p.z), 'Schwarz', .004, 1, (0, 0, 0))
     h = pj.side(belt - .16, -wz - .30 if not van else -wz - .35, 1)  # Tankdeckel
     A.lathe([(-.02, .062), (.006, .060), (.010, .050), (.010, .001)], 'Lack' if cp or suv else 'Chrom', 24, Matrix.Translation(h[0]))
     if not pick:
         pass
-    h = pj.top(-.70 if not van else -.76, cowl + .16) if not van else None
+    h = pj.top(-.70 if not van else -.76, cowl + .16) if not van and d.get('aerial', True) else None
     if h:
         A.tube([h[0], h[0] + V(-.02, .30, -.10), h[0] + V(-.05, .62, -.26)], [.005, .003, .002], 'Stahl', 6)
 
+    autos2.extra(full, A, I, G, d, dict(pj=pj, wz=wz, wr=wr, Ra=Ra, Wf=Wf, Bf=Bf))
     interior(I, d, name, dict(wi=wi, floor=floor, foot=foot, wz=wz, wr=wr, Ra=Ra, Wf=Wf, roofp=roofp))
 
     # --- Zusammenbauen -------------------------------------------------------------------
@@ -403,8 +421,9 @@ def build(name, outdir):
     objs.append(S.obj(mats, mxw))
     for n, x, z in (('Rad_VL', 1, wz), ('Rad_VR', -1, wz), ('Rad_HL', 1, -wz), ('Rad_HR', -1, -wz)):
         P = Part(n)
-        mx = Matrix.Translation((x * (Wf(z) - .135), wr, z))
-        wheel(P, name, wr, mx, x < 0)
+        wR = d.get('bigwheel', wr)
+        mx = Matrix.Translation((x * (Wf(z) + d.get('wx', -.135)), wR, z))
+        wheel(P, name, wR, mx, x < 0, d.get('ww') if 'style' in d else None)
         objs.append(P.obj(mats, mx))
     fz = ez + .62
     dt = max(belt + .012, ey - .25)
@@ -417,25 +436,30 @@ def build(name, outdir):
         bpy.context.scene.collection.objects.link(e)
         e.matrix_world = C @ mx @ C.inverted()
         objs.append(e)
+    for o in objs:  # hochgelegt: alles außer den Rädern
+        if d.get('lift') and not o.name.startswith('Rad_'):
+            o.matrix_world = Matrix.Translation((0, 0, d['lift'])) @ o.matrix_world
+    bpy.context.view_layer.update()
     if outdir:
         bpy.ops.object.select_all(action='DESELECT')
         for o in objs:
             o.select_set(True)
-        bpy.ops.export_scene.gltf(filepath=os.path.join(outdir, 'auto_%s.glb' % name), export_format='GLB', use_selection=True, export_yup=True, export_apply=True, export_texcoords=False)
+        bpy.ops.export_scene.gltf(filepath=os.path.join(outdir, 'auto_%s.glb' % full), export_format='GLB', use_selection=True, export_yup=True, export_apply=True, export_texcoords=False)
     tri = sum(len(p.vertices) - 2 for o in objs if o.type == 'MESH' for p in o.data.polygons)
     zz = [(o.matrix_world @ v.co) for o in objs if o.type == 'MESH' for v in o.data.vertices]
-    print('AUTO %s dreiecke=%d laenge %.2f..%.2f breite=%.2f hoehe=%.2f' % (name, tri, -max(p.y for p in zz), -min(p.y for p in zz), 2 * max(p.x for p in zz), max(p.z for p in zz)))
+    print('AUTO %s dreiecke=%d laenge %.2f..%.2f breite=%.2f hoehe=%.2f' % (full, tri, -max(p.y for p in zz), -min(p.y for p in zz), 2 * max(p.x for p in zz), max(p.z for p in zz)))
     return objs
 
 
 MIRROR = [(0, 1, 0)]
 
 
-def wheel(P, name, r, mx, flip=False):
+def wheel(P, name, r, mx, flip=False, breit=None):
     if flip:
         mx = mx @ Matrix.Rotation(pi, 4, 'Y')
     k = {'coupe': .64, 'sedan': .60, 'suv': .56, 'pickup': .58, 'van': .58}[name] * r
     w = {'coupe': .115, 'suv': .115}.get(name, .098)
+    w = breit if breit and breit < .5 else w
     ws = 'Weiss' if name in ('sedan',) else 'Reifen'
     P.lathe([(-w * .82, k), (-w, k + (r - k) * .45), (-w * .92, r * .955), (-w * .72, r * .99), (-w * .5, r), (-w * .46, r * .975), (-w * .38, r * .975), (-w * .34, r), (-.012, r), (-.008, r * .975), (.008, r * .975), (.012, r),
              (w * .34, r), (w * .38, r * .975), (w * .46, r * .975), (w * .5, r), (w * .72, r * .99), (w * .92, r * .955), (w * 1.0, k + (r - k) * .66), (w * 1.0, k + (r - k) * .28), (w * .82, k)],
@@ -658,19 +682,22 @@ def interior(P, d, name, q):
             P.tube([V(s * (wi - .050), belt - .20, a - .30), V(s * (wi - .060), belt - .135, a - .26)], .006, 'Chrom', 8)
             P.lathe([(-.018, .001), (-.016, .010), (.0, .012), (.018, .009), (.020, .001)], 'Schwarz', 12, Matrix.Translation((s * (wi - .072), belt - .135, a - .26)))
         # Sonnenblenden, Haltegriff
+        if d.get('open'):
+            continue
         P.rbox((xt * .74, .016, .15), (s * xt * .47, roof - .018, wt - .085), 'Himmel', .007, 3, (.10, 0))
         P.tube([V(s * xt * .12, roof - .012, wt - .02), V(s * xt * .80, roof - .012, wt - .02)], .004, 'Chrom', 6)
-    P.lathe([(0, .055), (.012, .052), (.020, .03), (.022, .001)], ['Chrom', 'Weiss', 'Weiss'], 24, Matrix.Translation((0, roof + d['crownr'] + .012, (wt + rr) / 2 if not van else 1.1)) @ Matrix.Rotation(-pi / 2, 4, 'Z'))
+    if not d.get('open'): P.lathe([(0, .055), (.012, .052), (.020, .03), (.022, .001)], ['Chrom', 'Weiss', 'Weiss'], 24, Matrix.Translation((0, roof + d['crownr'] + .012, (wt + rr) / 2 if not van else ez - .06)) @ Matrix.Rotation(-pi / 2, 4, 'Z'))
     # Innenspiegel
     mp = V(0, min(roof - .060, ey + .15), wt + (.02 if not cp else .0))
     MIRROR[0] = tuple(mp)
     # Sitze
-    top = ey - .70
+    top = ey - d.get('sitz', .70)
     zs = ez + .06
     if cp:
         for s in (1, -1):
             seat(P, s * ex, .50, top, zs, .56, True, 5)
-        seat(P, 0, wi * 1.60, top - .02, ez - .80, .42, False, 13, .35)
+        if not d.get('two'):
+            seat(P, 0, wi * 1.60, top - .02, ez - .80, .42, False, 13, .35)
     elif sed or pick:
         for s in (1, -1):
             seat(P, s * (wi * .485), wi * .955, top, zs, .56 if sed else .54, False, 8)
@@ -679,20 +706,29 @@ def interior(P, d, name, q):
     else:
         for s in (1, -1):
             seat(P, s * ex, .52, top, zs, .58, True, 5)
-        if suv:
+        if suv and not d.get('two'):
             seat(P, 0, 1.12, top - .02, ez - .84, .54, False, 11, .18)
-    if cp or sed:  # Hutablage
+    if (cp or sed) and not d.get('longroof'):  # Hutablage
         P.extrude([(rb + .06, belt - .015), (rb + .42, belt - .015), (rb + .44, belt - .03), (rb + .44, belt - .16), (rb + .06, belt - .16)], -wi, wi, 'Teppich')
         for s in (1, -1):
             P.lathe([(0, .075), (.010, .070), (.012, .001)], ['Chrom', 'Schwarz'], 24, Matrix.Translation((s * .42, belt - .014, rb + .24)) @ Matrix.Rotation(pi / 2, 4, 'Z'))
-    if suv or van:  # Ladefläche
-        zb = -.98 if suv else .55
+    if (suv or van) and not d.get('two'):  # Ladefläche
+        zb = -.98 if suv else ez - .61
         n = 11
         for i in range(n):
             P.rbox((wi * 2 / n * .97, .02, zb - rb - .12), (-wi + wi * 2 / n * (i + .5), floor + (.03 if van else .16), (zb + rb + .1) / 2), 'Holz', .004, 1)
         if suv:
             P.rbox((wi * 2, .14, .02), (0, floor + .09, zb), 'Teppich', .003, 1)
-    if van:
+    if d.get('bus'):
+        for i in range(8):  # Sitzreihen, Haltestangen, Gepäckablage
+            z = 2.55 - i * .92
+            for s in (1, -1):
+                seat(P, s * .68, .82, top + .04, z, .62, False, 4)
+        for s in (1, -1):
+            P.rbox((.30, .025, 7.6), (s * (wi - .20), roof - .30, -.8), 'Stahl', .01, 1)
+            P.tube([V(s * .30, roof - .16, 3.2), V(s * .30, roof - .16, -4.6)], .016, 'Chrom', 10)
+            P.tube([V(s * .30, floor + .03, 3.1), V(s * .30, roof - .02, 3.1)], .018, 'Chrom', 10)
+    elif van:
         for s in (1, -1):  # Spanten im Laderaum
             for i in range(5):
                 z = .45 - i * .62

@@ -19,6 +19,8 @@ func reset() -> void:
 
 # hours = vergangene Spielstunden; activity: drive | walk | run | sleep
 func update(hours: float, activity: String) -> void:
+	if health <= 0.0:
+		return # tödlich verletzt: nicht im selben Moment wieder heilen
 	var sleep := activity == "sleep"
 	var run := activity == "run"
 	food = clampf(food - hours * (100.0 / 40.0) * (0.5 if sleep else (1.4 if run else 1.0)) * drain_mul, 0, 100)

@@ -17,6 +17,10 @@ var item_mgr: ItemManager
 var ui: GameUI
 var net: Net
 var breaker: Breaker
+var guns: Guns
+var zombies: Zombies
+var hurt_by := "" # Todesursache, solange die letzte Verletzung frisch ist
+var hurt_t := 0.0
 var riding := false # Mehrspieler: sitzt als Beifahrer im Auto
 var cam: Camera3D
 var heat: MeshInstance3D
@@ -113,11 +117,19 @@ func _ready() -> void:
 	breaker = Breaker.new()
 	breaker.g = self
 	add_child(breaker)
+	zombies = Zombies.new()
+	zombies.g = self
+	add_child(zombies)
+	guns = Guns.new()
+	guns.g = self
+	add_child(guns)
 	world = World.new()
 	world.breaker = breaker
 	add_child(world)
 	world.site_built.connect(_on_site_built)
+	world.site_built.connect(zombies.on_site)
 	world.site_removed.connect(func(s): item_mgr.remove_owner(str(s.def.i)))
+	world.site_removed.connect(func(s): zombies.remove_site(s.def.i))
 	item_mgr = ItemManager.new()
 	add_child(item_mgr)
 	car = _make_vehicle("coupe", "start")
@@ -252,7 +264,7 @@ func _new_game_state() -> void:
 	_reset_vehicles(ui.editor.start_type, {"paint": ui.editor.paint})
 	driven_vid = car.vid
 	backpack.items =[{"type": "water", "fill": 1.0}, {"type": "choco"}]
-	trunk.items = [{"type": "jerry", "fill": 5.0}, {"type": "tire"}, {"type": "canned"}]
+	trunk.items = [{"type": "jerry", "fill": 5.0}, {"type": "tire"}, {"type": "canned"}, {"type": "bat"}]
 	car.fuel = 10.0
 	car.engine = 100.0
 	car.tires = [100.0, 100.0, 100.0, 100.0]
@@ -323,6 +335,7 @@ func _rebuild_world(car_z: float) -> void:
 	blink = 0.0
 	fade_alpha = 0.0
 	world.clear()
+	zombies.clear()
 	item_mgr.clear_all(true)
 	car.reset_to_road(car_z)
 	car.freeze = true
@@ -602,18 +615,30 @@ func _vehicle_def(i: int) -> Dictionary:
 	var r := Shape.rng(i, 7, 91)
 	if r.randf() > VEH_CHANCE:
 		return {}
-	var types := ["sedan", "sedan", "suv", "suv", "pickup", "pickup", "van", "coupe"]
-	var type: String = types[r.randi() % types.size()]
+	var type := Car.pick_type(r.randf())
 	var z := -(i + 0.15 + r.randf() * 0.7) * Shape.SLOT
 	var side := 1.0 if r.randf() < 0.5 else -1.0
-	var x := Shape.road_x(z) + side * (Shape.ROAD_HALF + 3.4)
+	var big := type in ["bus", "flugzeug"]
+	var off := Shape.ROAD_HALF + (6.0 if type == "flugzeug" else (4.6 if big else 3.4))
+	if big:
+		side = -1.0 # auf der anderen Seite stehen die Strommasten
+		for k in 40: # lange Fahrzeuge brauchen eine freie Stelle ohne Häuser
+			var clear := true
+			for q in [-9.0, 0.0, 9.0]:
+				clear = clear and Shape.site_influence(Shape.road_x(z + q) - off, z + q) < 0.02
+			if clear:
+				break
+			z -= 7.0
+	var x := Shape.road_x(z) + side * off
 	if Shape.site_influence(x, z) > 0.02:
+		if big:
+			return {}
 		side = -side
-		x = Shape.road_x(z) + side * (Shape.ROAD_HALF + 3.4)
+		x = Shape.road_x(z) + side * off
 		if Shape.site_influence(x, z) > 0.02:
 			return {}
 	var dir := Vector2(Shape.road_x(z - 1.0) - Shape.road_x(z), -1.0)
-	var yaw := atan2(dir.x, dir.y) + (r.randf() - 0.5) * 0.5 + (PI if r.randf() < 0.4 else 0.0)
+	var yaw := atan2(dir.x, dir.y) + (r.randf() - 0.5) * (0.1 if big else 0.5) + (PI if r.randf() < 0.4 and not big else 0.0)
 	var tires := []
 	for k in 4:
 		tires.append(0.0 if r.randf() < 0.08 else 25.0 + r.randf() * 75.0)
@@ -679,7 +704,7 @@ func _focus_vehicle(v: Car) -> void:
 # Autohändler
 # ---------------------------------------------------------------------------
 func dealer_price(type: String, deal: Dictionary) -> int:
-	return roundi(Car.TYPES[type].price * float(deal.get("mult", 1.0)) * price_mul() / 10.0) * 10
+	return Car.list_price(type, float(deal.get("mult", 1.0)) * price_mul())
 
 
 # Kann das aktuelle Fahrzeug beim Händler in Zahlung gegeben werden? (muss in der Nähe stehen)
@@ -750,7 +775,7 @@ func _nearest_vehicle(p: Vector3, r: float) -> Car:
 func _player_active(on: bool) -> void:
 	player.visible = on
 	player.collision_layer = 4 if on else 0
-	player.collision_mask = (1 | 2 | 8) if on else 0
+	player.collision_mask = (1 | 2 | 8 | 16) if on else 0
 
 
 # ---------------------------------------------------------------------------
@@ -762,7 +787,16 @@ func give_item(it: Dictionary, to_trunk_if_full: bool) -> bool:
 		audio.play("cash")
 		ui.show_hint("$%d eingesteckt" % int(it.get("amount", 0)), 2)
 		return true
+	if Items.ITEMS[it.type].has("pack"): # Munition stapelt sich
+		var same = backpack.find(it.type)
+		if same != null:
+			same["amount"] = int(same.get("amount", 0)) + int(it.get("amount", 0))
+			return true
 	if backpack.add(it):
+		if Guns.is_gun(it.type):
+			if guns.cur == null and mode == "foot":
+				guns.hold(it)
+				ui.show_hint("%s gezogen. Linke Maustaste = %s, Q = wechseln" % [Items.ITEMS[it.type].name, "zuschlagen" if it.type == "bat" else "schießen, R = nachladen"], 4)
 		return true
 	if to_trunk_if_full and player.global_position.distance_to(car.global_position) < 12 and not _trunk_busy() and trunk.add(it):
 		net.send_vehicle(car, true, false)
@@ -771,6 +805,10 @@ func give_item(it: Dictionary, to_trunk_if_full: bool) -> bool:
 	ui.show_hint("Der Rucksack ist voll", 2)
 	audio.play("error")
 	return false
+
+
+func can_carry(it: Dictionary) -> bool:
+	return not backpack.full or it.type == "cash" or (Items.ITEMS[it.type].has("pack") and backpack.has(it.type))
 
 
 func take_item(it: Dictionary) -> void:
@@ -797,12 +835,22 @@ func use_label(it: Dictionary) -> String:
 		return "In den Tank"
 	if it.type == "repair" and near_car():
 		return "Motor reparieren"
+	if Guns.is_gun(it.type):
+		return "Wegstecken" if guns.cur != null and is_same(guns.cur, it) else "In die Hand"
+	if d.has("part") and near_car():
+		return "Einbauen" if car.lvl(d.part) < car.max_lvl(d.part) else ""
 	if it.type == "tire" and near_car() and mode == "foot":
 		return "Reifen wechseln"
 	return ""
 
 
 func use_item(it: Dictionary) -> void:
+	if Guns.is_gun(it.type):
+		guns.hold(it)
+		return
+	if Items.ITEMS[it.type].has("part"):
+		install_part(it)
+		return
 	match it.type:
 		"flashlight":
 			toggle_flashlight()
@@ -830,16 +878,89 @@ func use_item(it: Dictionary) -> void:
 	ui.show_hint("%s: %s" % [msg, d.name], 2)
 
 
-func pour_jerry(it: Dictionary) -> void:
+func pour_jerry(it: Dictionary, in_trunk: bool = false) -> void:
+	if not _can_refuel():
+		return
 	var liters := minf(it.get("fill", 0.0), car.tank - car.fuel)
 	if liters <= 0.05:
 		ui.show_hint("Der Tank ist schon voll" if it.get("fill", 0.0) > 0 else "Der Kanister ist leer", 2)
 		return
 	car.fuel += liters
 	it.fill = roundf((it.fill - liters) * 10.0) / 10.0
-	net.send_vehicle(car, false, false)
+	net.send_vehicle(car, in_trunk, false)
 	audio.play("pour")
 	ui.show_hint("%.1f L eingefüllt. Tank: %.1f L" % [liters, car.fuel], 3)
+
+
+# Umgekehrt: Benzin aus dem Tank zurück in den Kanister
+func siphon(it: Dictionary, in_trunk: bool = false) -> void:
+	if not _can_refuel():
+		return
+	var liters := minf(Items.ITEMS.jerry.cap - float(it.get("fill", 0.0)), car.fuel)
+	if liters <= 0.05:
+		ui.show_hint("Der Tank ist leer" if car.fuel <= 0.05 else "Der Kanister ist schon voll", 2)
+		return
+	car.fuel = maxf(0.0, car.fuel - liters)
+	it["fill"] = roundf((float(it.get("fill", 0.0)) + liters) * 10.0) / 10.0
+	net.send_vehicle(car, in_trunk, false)
+	audio.play("pour")
+	ui.show_hint("%.1f L abgezapft. Tank: %.1f L" % [liters, car.fuel], 3)
+
+
+func _can_refuel() -> bool:
+	if net.is_remote(car.vid) or absf(car.speed) > 1.0:
+		ui.show_hint("Dafür muss das Auto stehen und der Fahrersitz frei sein" if net.active else "Erst anhalten", 2)
+		return false
+	return true
+
+
+# Gefundenes Autoteil einbauen: das passende Upgrade steigt um eine Stufe
+func install_part(it: Dictionary) -> void:
+	var up: String = Items.ITEMS[it.type].part
+	if not near_car():
+		ui.show_hint("Geh damit zu deinem Auto", 2)
+		return
+	if net.is_remote(car.vid) or absf(car.speed) > 1.0:
+		ui.show_hint("Dafür muss das Auto stehen", 2)
+		return
+	if car.lvl(up) >= car.max_lvl(up):
+		ui.show_hint("%s ist schon voll ausgebaut" % Car.UPGRADES[up].name, 2.5)
+		return
+	backpack.remove(it)
+	car.set_upgrade(up, car.lvl(up) + 1)
+	trunk.capacity = car.trunk_capacity()
+	net.send_vehicle(car, false, false)
+	audio.play("tool")
+	ui.show_hint("%s eingebaut (Stufe %d): %s" % [Car.UPGRADES[up].name, car.lvl(up), Car.UPGRADES[up].desc[car.lvl(up) - 1]], 4)
+
+
+# Erstes Teil im Rucksack, das ins aktuelle Auto noch passt
+func _fitting_part():
+	for it in backpack.items:
+		var p: String = Items.ITEMS[it.type].get("part", "")
+		if p != "" and car.lvl(p) < car.max_lvl(p):
+			return it
+	return null
+
+
+# Verletzung mit Ursache (Zombies, Explosionen)
+func hurt(dmg: float, reason: String) -> void:
+	if state == "dead":
+		return
+	survival.damage(dmg)
+	hurt_by = reason
+	hurt_t = 4.0
+	shake = maxf(shake, minf(0.8, dmg * 0.03))
+	ui.flash_hurt(dmg)
+	if sleeping >= 0.0:
+		wake_up("Du wirst angegriffen!")
+
+
+# Geräusch an einem Ort: leiser mit der Entfernung, jenseits von reach still
+func snd(name: String, p: Vector3, reach: float) -> void:
+	var d := cam.global_position.distance_to(p)
+	if d < reach:
+		audio.play(name, linear_to_db(1.0 / (1.0 + d / (reach * 0.12))))
 
 
 func repair_engine(it: Dictionary) -> void:
@@ -1071,9 +1192,10 @@ func exit_car() -> void:
 func _leave_car() -> void:
 	var t := car.global_transform
 	var side := -1.75 if riding else 1.75 # Beifahrer steigen auf ihrer Seite aus
-	var spot := t * Vector3(side, 0.0, -0.4)
+	var sz: float = car.spec.get("door", -0.4)
+	var spot := t * Vector3(side, 0.0, sz)
 	if _blocked(spot):
-		spot = t * Vector3(-side, 0.0, -0.4)
+		spot = t * Vector3(-side, 0.0, sz)
 	mode = "foot"
 	_player_active(true)
 	cam_yaw = _yaw_of(t.basis) + PI
@@ -1158,6 +1280,9 @@ func _car_safety(v: Car) -> void:
 	if loading or (state != "play" and not net.active):
 		return
 	var p := v.global_position
+	if v.fly and p.y > Shape.ground_height(p.x, p.z) + 3.0 and v.linear_velocity.length() < 90.0:
+		v.freeze = false # in der Luft braucht es keinen geladenen Boden
+		return
 	if not world.has_ground(p.x, p.z):
 		# Boden fehlt (noch nicht geladen): Auto festhalten statt fallen lassen
 		if not v.freeze:
@@ -1190,7 +1315,8 @@ func _blocked(p: Vector3) -> bool:
 func enter_car() -> void:
 	if mode != "foot":
 		return
-	if player.global_position.distance_to(car.global_position) > 3.8:
+	var lp := car.to_local(player.global_position)
+	if Vector2(maxf(0.0, absf(lp.x) - car.half_w), maxf(0.0, absf(lp.z) - car.half_len)).length() > 3.0 or absf(lp.y) > 4.0:
 		ui.show_hint("Zu weit vom Auto entfernt", 1.5)
 		return
 	if net.active:
@@ -1211,7 +1337,9 @@ func _sit_down(drives: bool) -> void:
 		ui.show_hint("Du fährst bei %s mit. E = Aussteigen (wenn das Auto steht)" % net.names.get(net.driver_of(car.vid), "einem Mitspieler"), 4)
 		return
 	car.engine_on = true
-	if car.vid != "start":
+	if car.fly:
+		ui.show_hint("Flugzeug: W Gas. Ab 80 km/h Leertaste halten = abheben und steigen, Shift = sinken, A/D = Kurve", 10)
+	elif car.vid != "start":
 		ui.show_hint("Du fährst jetzt: %s. %s." % [car.display_name(), car.spec.desc], 3)
 	if car.overheat > 0.0:
 		ui.show_hint("Der Motor ist noch überhitzt (%d s). Wasser an der Motorhaube hilft sofort." % ceili(car.overheat), 4)
@@ -1304,11 +1432,11 @@ func target_label(t: Dictionary) -> String:
 		"trunk":
 			return "Kofferraum öffnen (%d/%d)" % [trunk.items.size(), trunk.capacity]
 		"fuelcap":
-			return "Tankdeckel: Kanister einfüllen (%.1f/%d L)" % [car.fuel, car.tank]
+			return "Tankdeckel: Sprit umfüllen (%.1f/%d L)" % [car.fuel, car.tank]
 		"hood":
 			if car.overheat > 0.0:
 				return "Motorhaube: überhitzt (%d s) – Wasser nachfüllen" % ceili(car.overheat)
-			return "Motorhaube: Motor %d %%%s%s" % [roundi(car.engine), " · Spritleck" if car.leak else "", " – reparieren" if backpack.has("repair") else ""]
+			return "Motorhaube: Motor %d %%%s%s" % [roundi(car.engine), " · Spritleck" if car.leak else "", (" – reparieren" if backpack.has("repair") and (car.engine < 99 or car.leak) else (" – %s einbauen" % Items.ITEMS[_fitting_part().type].name if _fitting_part() != null else ""))]
 		"wheel":
 			return "Reifen %d %%%s" % [roundi(car.tires[t.wheel]), " – wechseln" if backpack.has("tire") else ""]
 	return t.get("label", "")
@@ -1323,7 +1451,7 @@ func interact(t) -> void:
 		"item":
 			var e: Dictionary = t.entry
 			if net.active:
-				if e.item.type != "cash" and backpack.full:
+				if not can_carry(e.item):
 					ui.show_hint("Der Rucksack ist voll", 2)
 					audio.play("error")
 				else:
@@ -1383,15 +1511,7 @@ func interact(t) -> void:
 			audio.play("thud_s")
 			ui.open_inventory({"label": "Kofferraum (%s)" % car.display_name(), "inv": trunk})
 		"fuelcap":
-			var jerry = null
-			for it in backpack.items:
-				if it.type == "jerry" and it.get("fill", 0.0) > 0:
-					jerry = it
-					break
-			if jerry:
-				pour_jerry(jerry)
-			else:
-				ui.show_hint("Tank: %.1f L. Kein gefüllter Kanister im Rucksack." % car.fuel, 3)
+			ui.open_fuel()
 		"hood":
 			var kit = backpack.find("repair")
 			if car.overheat > 0.0:
@@ -1404,6 +1524,10 @@ func interact(t) -> void:
 					cool_engine(water)
 				else:
 					ui.show_hint("Der Motor ist überhitzt (noch %d s). Mit einer Wasserflasche geht's sofort." % ceili(car.overheat), 3)
+			elif kit and (car.engine < 99 or car.leak):
+				repair_engine(kit)
+			elif _fitting_part() != null:
+				install_part(_fitting_part())
 			elif kit:
 				repair_engine(kit)
 			else:
@@ -1417,6 +1541,9 @@ func interact(t) -> void:
 
 
 func try_sleep() -> void:
+	if zombies.hunted():
+		ui.show_hint("Nicht jetzt: ein Zombie ist hinter dir her!", 2.5)
+		return
 	if survival.energy > 75 and not (net.active and net.sleepers.size() > 0):
 		ui.show_hint("Du bist noch nicht müde", 2)
 		return
@@ -1470,8 +1597,11 @@ func _input(e: InputEvent) -> void:
 		pressed.append((e as InputEventKey).physical_keycode)
 		if (e as InputEventKey).physical_keycode == KEY_TAB:
 			get_viewport().set_input_as_handled()
+	elif e is InputEventMouseButton and e.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		if mode == "foot" and state == "play" and not ui.is_open:
+			guns.cycle(1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1)
 	elif e is InputEventJoypadButton and e.pressed:
-		var map := {JOY_BUTTON_Y: KEY_E, JOY_BUTTON_RIGHT_SHOULDER: KEY_C, JOY_BUTTON_X: KEY_L, JOY_BUTTON_LEFT_SHOULDER: KEY_TAB, JOY_BUTTON_BACK: KEY_R, JOY_BUTTON_START: KEY_ESCAPE}
+		var map := {JOY_BUTTON_Y: KEY_E, JOY_BUTTON_RIGHT_SHOULDER: KEY_C, JOY_BUTTON_X: KEY_L, JOY_BUTTON_LEFT_SHOULDER: KEY_TAB, JOY_BUTTON_BACK: KEY_R, JOY_BUTTON_START: KEY_ESCAPE, JOY_BUTTON_DPAD_RIGHT: KEY_Q}
 		if map.has(e.button_index):
 			pressed.append(map[e.button_index])
 
@@ -1505,6 +1635,7 @@ func _read_input() -> Dictionary:
 			inp.x = ax
 		if ay != 0.0:
 			inp.z = -ay
+			inp.pull = ay # im Flugzeug: Stick zu sich ziehen = steigen
 		var stick := Vector2(_dead(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X)) * 0.05, _dead(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y)) * 0.035)
 		inp.look += stick
 		inp.look_car += stick
@@ -1529,6 +1660,8 @@ func _read_input() -> Dictionary:
 		inp.steer = clampf(car.global_basis.x.dot(tgt.normalized()) * 2.5, -1.0, 1.0)
 		inp.throttle = 1.0 if car.speed * 3.6 < float(test.get("kmh", "90")) else 0.0
 		inp.brake = 0.0
+	if test.has("inp"): # feste Eingaben aus Testskripten
+		inp.merge(test.inp, true)
 	return inp
 
 
@@ -1606,6 +1739,14 @@ func _handle_keys() -> void:
 			KEY_L:
 				if mode == "car" and not riding:
 					car.lights = not car.lights
+				elif mode == "foot":
+					guns.reload() # Gamepad: dieselbe Taste
+			KEY_Q:
+				if mode == "foot":
+					guns.cycle()
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
+				if mode == "foot":
+					guns.pick(k - KEY_1)
 			KEY_F:
 				toggle_flashlight()
 			KEY_N:
@@ -1638,6 +1779,8 @@ func _handle_keys() -> void:
 						car.reset_to_road(car.global_position.z)
 						cam_init = false
 						ui.show_hint("Auto zurück auf die Straße geschoben", 2)
+				elif mode == "foot":
+					guns.reload()
 
 
 # ---------------------------------------------------------------------------
@@ -1648,7 +1791,7 @@ func _physics_process(delta: float) -> void:
 		return
 	var frozen := ui.is_open or sleeping >= 0.0 or state != "play"
 	var inp: Dictionary = _input_now
-	var parked := {"throttle": 0.0, "brake": 0.0, "steer": 0.0, "handbrake": true}
+	var parked := {"throttle": 0.0, "brake": 0.0, "steer": 0.0, "handbrake": true, "auto": mode == "car"}
 	var car_in: Dictionary = inp if mode == "car" and not riding and not frozen and not inp.is_empty() else parked
 	if riding and net.driver_of(car.vid) == 0 and not frozen and inp.get("throttle", 0.0) > 0.5:
 		net.request_seat(car.vid) # Fahrersitz ist frei: Gas geben heißt rüberrutschen
@@ -1660,6 +1803,18 @@ func _physics_process(delta: float) -> void:
 		if v.remote:
 			v.net_step(delta)
 			continue
+		if v.fly: # in der Pause bleibt das Flugzeug in der Luft stehen
+			if state == "pause" and not net.active:
+				if v.hold.is_empty():
+					v.hold = [v.linear_velocity, v.angular_velocity]
+					v.freeze = true
+				continue
+			if not v.hold.is_empty():
+				v.freeze = false
+				v.linear_velocity = v.hold[0]
+				v.angular_velocity = v.hold[1]
+				v._prev_vel = v.hold[0]
+				v.hold = []
 		v.drive(car_in if v == car else parked, delta)
 		breaker.check(v, delta)
 		_car_safety(v)
@@ -1719,6 +1874,7 @@ func _process(delta: float) -> void:
 				_begin()
 	else:
 		world.keep_pos = car.global_position
+		world.rush = clampf(absf(car.speed) / 34.0, 1.0, 2.4) if mode == "car" else 1.0
 		world.update(focus.x, focus.z, 1)
 		if state == "play":
 			veh_timer -= delta
@@ -1749,7 +1905,7 @@ func _process(delta: float) -> void:
 	if state == "play":
 		_update_sleep(delta)
 		if mode == "foot" and not frozen:
-			var lk: Vector2 = _input_now.look
+			var lk: Vector2 = _input_now.look * guns.sens()
 			cam_yaw -= lk.x
 			cam_pitch = clampf(cam_pitch - lk.y, -1.3, 1.1)
 		_update_difficulty(delta)
@@ -1782,9 +1938,11 @@ func _process(delta: float) -> void:
 			save_timer = 60.0
 			save_game()
 		if survival.dead:
-			var why := "Du bist verdurstet." if survival.water <= 0 else ("Du bist verhungert." if survival.food <= 0 else "Deine Verletzungen waren zu schwer.")
+			hurt_t = hurt_t if hurt_by != "" else 0.0
+			var why := hurt_by if hurt_t > 0.0 else "Du bist verdurstet." if survival.water <= 0 else ("Du bist verhungert." if survival.food <= 0 and hurt_t <= 0.0 else "Deine Verletzungen waren zu schwer.")
 			die(why)
 		_warnings(delta)
+		_check_direction(delta)
 	elif state == "start":
 		_advance_time(delta * HOURS_PER_SECOND * 0.2)
 	elif net.active:
@@ -1823,6 +1981,8 @@ func _process(delta: float) -> void:
 					folk.append([net.remotes[id].look, net.seats[id][1]])
 		vehicles[vid].set_people(folk)
 		vehicles[vid].update_visuals(sky.night)
+	hurt_t -= delta
+	guns.update(delta, mode == "foot" and state == "play" and not ui.is_open and sleeping < 0.0)
 	player.update_model(mode == "foot" and foot_cam == "third", delta)
 	_update_camera(delta)
 	_update_lights()
@@ -1835,6 +1995,28 @@ func _process(delta: float) -> void:
 	if state == "play":
 		ui.update_hud(delta)
 	_test_tick(delta)
+
+
+# Falsche Richtung: vorwärts geht es immer nach -z die Straße entlang
+var wrong_t := 0.0
+
+
+func _check_direction(delta: float) -> void:
+	var bad := false
+	if mode == "car":
+		var p := car.global_position
+		var v := car.net_velocity() if car.remote else car.linear_velocity
+		v.y = 0.0
+		if v.length() > 5.0 and Shape.dist_to_road(p.x, p.z) < 60.0:
+			var along := Vector3(Shape.road_x(p.z - 2.0) - Shape.road_x(p.z), 0.0, -2.0).normalized()
+			bad = v.normalized().dot(along) < -0.4
+	wrong_t = minf(wrong_t + delta, 2.0) if bad else maxf(0.0, wrong_t - delta * 2.0)
+	if mode != "car":
+		wrong_t = 0.0
+	if wrong_t >= 1.2:
+		ui.wrong_box.visible = true
+	elif wrong_t <= 0.0:
+		ui.wrong_box.visible = false
 
 
 func _update_difficulty(delta: float) -> void:
@@ -2029,7 +2211,7 @@ func _update_camera(delta: float) -> void:
 		if foot_cam == "first":
 			cam.global_position = head + dir * 0.15
 			cam.look_at(head + dir * 10.0)
-			cam.fov = 72.0
+			cam.fov = guns.fov(72.0)
 		else:
 			var tgt := pp + Vector3(0, 1.5, 0)
 			var right := Vector3(cos(cam_yaw), 0, -sin(cam_yaw))
@@ -2037,19 +2219,20 @@ func _update_camera(delta: float) -> void:
 			pos.y = maxf(pos.y, Shape.ground_height(pos.x, pos.z) + 0.4)
 			cam.global_position = pos
 			cam.look_at(tgt + right * 0.5 + dir * 2.0)
-			cam.fov = 65.0
+			cam.fov = guns.fov(65.0)
 	elif camera_mode == "cockpit":
 		_cockpit_camera(delta, ct)
 	else:
 		var fwd := ct.basis.z
 		var flat := Vector3(fwd.x, 0, fwd.z).normalized()
-		var tp := cpos - flat * 7.5 + Vector3(0, 3.0, 0)
+		var far := 1.0 + maxf(0.0, car.half_len - 2.7) * 0.2 + (0.35 if car.fly else 0.0) # große Fahrzeuge: mehr Abstand
+		var tp := cpos - flat * 7.5 * far + Vector3(0, 3.0 * far + float(car.spec.get("lift", 0.0)), 0)
 		var lk := cpos + flat * 6.0 + Vector3(0, 1.0, 0)
 		if not cam_init:
 			cam_pos = tp
 			cam_look = lk
 			cam_init = true
-		cam_pos = cam_pos.lerp(tp, 1.0 - exp(-delta * 6.0))
+		cam_pos = cam_pos.lerp(tp, 1.0 - exp(-delta * (6.0 + maxf(0.0, absf(car.speed) - 38.0) * 0.2)))
 		cam_look = cam_look.lerp(lk, 1.0 - exp(-delta * 12.0))
 		cam_pos.y = maxf(cam_pos.y, Shape.ground_height(cam_pos.x, cam_pos.z) + 0.8)
 		cam.global_position = cam_pos

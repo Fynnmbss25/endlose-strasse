@@ -15,6 +15,7 @@ var landing := 0.0
 var model: Node3D
 var anim: AnimationPlayer
 var _cur_anim := ""
+var armed := false # Waffe in der Hand: Figur schaut dorthin, wohin man zielt
 var _gesture := 0.0
 var _was_floor := true
 var _fall_v := 0.0
@@ -22,7 +23,7 @@ var _fall_v := 0.0
 
 func _ready() -> void:
 	collision_layer = 4
-	collision_mask = 1 | 2 | 8
+	collision_mask = 1 | 2 | 8 | 16
 	floor_snap_length = 0.4
 	floor_max_angle = deg_to_rad(50)
 	var cs := CollisionShape3D.new()
@@ -45,6 +46,7 @@ func set_look(d: Dictionary) -> void:
 	var inner := Look.figure(d)
 	model.add_child(inner)
 	anim = Look.anim_of(inner)
+	Look.armed_anims(anim)
 	_cur_anim = ""
 
 
@@ -100,7 +102,9 @@ func step(delta: float, move: Dictionary, cam_yaw: float) -> void:
 		phase += speed * delta * 2.2
 		if floori(before / PI) != floori(phase / PI):
 			step_event = true
-	if dir.length() > 0.1:
+	if armed:
+		model.rotation.y = lerp_angle(model.rotation.y, cam_yaw, minf(1.0, delta * 16.0))
+	elif dir.length() > 0.1:
 		var yaw := atan2(-dir.x, -dir.z)
 		model.rotation.y = lerp_angle(model.rotation.y, yaw, minf(1.0, delta * 12.0))
 
@@ -119,6 +123,8 @@ func update_model(visible_now: bool, delta: float) -> void:
 		want = "sprint"
 	elif speed > 0.4:
 		want = "walk"
+	if armed and anim.has_animation(want + "_g"):
+		want += "_g"
 	if want != _cur_anim and anim.has_animation(want):
 		anim.play(want, 0.15)
 		_cur_anim = want

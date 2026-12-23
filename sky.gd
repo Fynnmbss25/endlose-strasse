@@ -161,6 +161,7 @@ func update(hours: float, cam_pos: Vector3) -> void:
 	env.ambient_light_sky_contribution = 0.35
 	env.ambient_light_color = Color(0.22, 0.26, 0.4).lerp(Color(0.86, 0.74, 0.6), day)
 	env.ambient_light_energy = 0.3 + 0.55 * day
+	env.tonemap_exposure = lerpf(0.95, 0.70, day) # tagsüber etwas dunkler
 	if mountain_mat:
 		mountain_mat.set_shader_parameter("haze_color", fog)
 		mountain_mat.set_shader_parameter("haze_light", 0.12 + 0.88 * maxf(day, twilight * 0.7))

@@ -6,6 +6,7 @@ class_name Shape
 const DEFAULT_SEED := 20261215
 const ROAD_HALF := 4.0
 const SLOT := 150.0 # Länge eines Straßenabschnitts mit höchstens einem Ort
+const DEALER_SHARE := 0.2
 const GAS_EVERY := 11 # etwa alle 11 Abschnitte (1,65 km) eine Tankstelle, höchstens rund 2 km Abstand
 
 static var seed_value := DEFAULT_SEED
@@ -332,6 +333,9 @@ static func _pick_type(i: int) -> String:
 	var t := _raw_type(i)
 	if t == "gas" and (_forced_gas(i - 1) or _forced_gas(i - 2) or _forced_gas(i - 3)):
 		return ""
+	# Autohändler: manche einfachen Häuser am Straßenrand sind welche
+	if i > 4 and t in ["house", "trailer", "ruin", "shack", "farm", "cabin", "lodge", "geo"] and rng(i, 79).randf() < DEALER_SHARE:
+		return "dealer"
 	return t
 
 

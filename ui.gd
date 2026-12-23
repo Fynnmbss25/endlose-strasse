@@ -10,6 +10,10 @@ var pick_hardcore := false # im Startmenü gewählter Modus für ein neues Spiel
 var btn_mode: Button
 var mode_info: Label
 const SHOP := ["water", "soda", "sandwich", "canned", "choco", "jerky", "coffee", "medkit", "flashlight", "jerry", "repair", "tire"]
+const SHOP_GUNS := ["bat", "glock", "pistole", "revolver", "uzi", "schrot", "gewehr", "ak47", "m4", "rpg", "ammo9", "shells", "ammo_rifle", "rocket"]
+const SHOP_PARTS := ["part_motor", "part_tank", "part_eco", "part_offroad", "part_armor", "part_lights", "part_rack"]
+const SHOP_TABS := ["Vorräte", "Waffen", "Autoteile", "Verkaufen"]
+var shop_tab := 0
 const VENDING := ["water", "soda", "choco", "coffee"]
 
 var g # das Spiel (main.gd)
@@ -940,8 +944,9 @@ func _build_controls_menu(theme_root: Control) -> void:
 	box.add_child(cols)
 	var groups := [
 		["Im Auto", [[["W", "S"], "Gas und Bremse"], [["A", "D"], "Lenken"], [["Leertaste"], "Handbremse"], [["H"], "Hupe"], [["L"], "Licht"], [["C"], "Außen- oder Ego-Sicht (Maus: umsehen)"], [["R"], "Zurück auf die Straße"], [["E"], "Aussteigen"]]],
+		["Im Flugzeug", [[["W", "S"], "Gas, langsamer"], [["Leertaste"], "Abheben, steigen"], [["Shift"], "Sinken"], [["A", "D"], "Kurve fliegen"]]],
 		["Radio", [[["N"], "Radio an/aus"], [["B"], "Nächster Sender"], [["V"], "Lautstärke"]]],
-		["Zu Fuß", [[["W", "A", "S", "D"], "Laufen"], [["Maus"], "Umsehen"], [["Shift"], "Rennen"], [["Leertaste"], "Springen"], [["E"], "Benutzen, Einsteigen"], [["F"], "Taschenlampe"]]],
+		["Zu Fuß", [[["W", "A", "S", "D"], "Laufen"], [["Maus"], "Umsehen"], [["Shift"], "Rennen"], [["Leertaste"], "Springen"], [["E"], "Benutzen, Einsteigen"], [["F"], "Taschenlampe"], [["Q", "1–9"], "Waffe wechseln"], [["Maus links"], "Schießen, zuschlagen"], [["Maus rechts"], "Zielen"], [["R"], "Nachladen"]]],
 		["Allgemein", [[["Tab"], "Inventar"], [["Z"], "Schlafen"], [["M"], "Ton aus"], [["F11"], "Vollbild"], [["Esc"], "Pause"]]],
 	]
 	var col: VBoxContainer
@@ -1094,6 +1099,9 @@ func _build_hud() -> void:
 	chips_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(chips_box)
 	status_l = _label("", 1) # nicht mehr angezeigt, nur für alte Aufrufe
+
+	_build_friends()
+	_build_wrong_way()
 
 	# Fahrzeug unten rechts: Daten links, runder Tacho rechts
 	var cb := PanelContainer.new()
@@ -1252,6 +1260,7 @@ func _build_hud() -> void:
 	crosshair.offset_bottom = 4
 	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(crosshair)
+	_build_gun_hud()
 
 
 # Runder Tacho: 270°-Skala, Zahl in der Mitte, Gang unten
@@ -1299,6 +1308,92 @@ func _gear_box() -> StyleBoxFlat:
 	return _gear_sb
 
 
+# Waffe und Munition unten rechts, roter Rand bei Verletzung, Zielfernrohr
+var gun_box: PanelContainer
+var gun_name: Label
+var gun_mag: Label
+var gun_res: Label
+var hurt_rect: ColorRect
+
+
+func _build_gun_hud() -> void:
+	gun_box = PanelContainer.new()
+	gun_box.add_theme_stylebox_override("panel", _card_style())
+	gun_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	gun_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	gun_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	gun_box.offset_right = -20
+	gun_box.offset_bottom = -18
+	gun_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	gun_box.add_child(v)
+	gun_name = _small_caps("", ROAD_YELLOW)
+	gun_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	v.add_child(gun_name)
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_END
+	h.add_theme_constant_override("separation", 8)
+	v.add_child(h)
+	gun_mag = _label("", 38, Color.WHITE)
+	gun_mag.add_theme_font_override("font", _font(700))
+	h.add_child(gun_mag)
+	gun_res = _label("", 20, Color(1, 1, 1, 0.6))
+	gun_res.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(gun_res)
+	gun_box.visible = false
+	hud.add_child(gun_box)
+	hurt_rect = ColorRect.new()
+	hurt_rect.color = Color(0.75, 0.05, 0.03, 1.0)
+	hurt_rect.modulate.a = 0.0
+	hurt_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hurt_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(hurt_rect)
+	hud.move_child(hurt_rect, 0)
+	var sc := Control.new()
+	sc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sc.visible = false
+	sc.draw.connect(func():
+		var c := sc.size / 2.0
+		var r := sc.size.y * 0.46
+		sc.draw_arc(c, r + sc.size.x, 0, TAU, 96, Color.BLACK, sc.size.x * 2.0)
+		sc.draw_arc(c, r, 0, TAU, 96, Color(0, 0, 0, 0.9), 5.0, true)
+		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			sc.draw_line(c + d * 9.0, c + d * r, Color(0, 0, 0, 0.85), 1.5)
+			sc.draw_line(c + d * r * 0.45, c + d * r, Color(0, 0, 0, 0.9), 4.0)
+		sc.draw_circle(c, 1.8, Color(0.9, 0.1, 0.05)))
+	sc.resized.connect(sc.queue_redraw)
+	hud.add_child(sc)
+	hud.move_child(sc, 0)
+	g.guns.scope = sc
+
+
+func flash_hurt(dmg: float) -> void:
+	hurt_rect.modulate.a = clampf(0.10 + dmg * 0.008, 0.0, 0.32)
+
+
+func _update_gun_hud(delta: float) -> void:
+	hurt_rect.modulate.a = move_toward(hurt_rect.modulate.a, 0.0, delta * 0.8)
+	var it = g.guns.cur
+	gun_box.visible = it != null and g.mode == "foot"
+	crosshair.modulate = Color(1, 1, 1).lerp(Color(1.0, 0.25, 0.15), g.guns.hitmark)
+	crosshair.scale = Vector2.ONE * (1.0 + g.guns.hitmark * 1.2)
+	crosshair.pivot_offset = crosshair.size / 2.0
+	if it == null:
+		return
+	crosshair.visible = kind == "" and g.mode == "foot" and not g.guns.scope.visible
+	gun_name.text = str(Items.ITEMS[it.type].name).to_upper()
+	var d: Dictionary = Guns.DATA[it.type]
+	gun_mag.visible = d.has("mag")
+	gun_res.visible = d.has("mag")
+	if d.has("mag"):
+		var n := int(it.get("mag", 0))
+		gun_mag.text = str(n)
+		gun_mag.add_theme_color_override("font_color", Color("#ff8a7a") if n * 4 <= d.mag else Color.WHITE)
+		gun_res.text = "lädt …" if g.guns.reloading > 0.0 else "/ %d" % g.guns.reserve(d.ammo)
+
+
 func _chip_label(text: String, accent: bool) -> Control:
 	var p := PanelContainer.new()
 	var s := StyleBoxFlat.new()
@@ -1339,6 +1434,8 @@ func update_hud(delta: float) -> void:
 	# die Anzeige kommt nur, wenn ein Reifen fast hinüber ist
 	carbox.visible = not on_foot and (g.camera_mode != "cockpit" or car.tires.min() < 35.0)
 	crosshair.visible = on_foot and g.foot_cam == "first" and kind == ""
+	_update_gun_hud(delta)
+	_update_friends()
 	# Tacho (Skala passend zur Höchstgeschwindigkeit des Fahrzeugs)
 	var kmh := absf(car.speed) * 3.6
 	gauge_kmh = lerpf(gauge_kmh, kmh, minf(1.0, delta * 12.0))
@@ -1376,7 +1473,9 @@ func update_hud(delta: float) -> void:
 		flags.append(["Licht an", false])
 	if g.flash_on:
 		flags.append(["Taschenlampe", false])
-	if not on_foot and not car.on_road:
+	if not on_foot and car.fly and car.height > 2.0:
+		flags.append(["Höhe %d m" % (roundi(car.height / 5.0) * 5), true])
+	elif not on_foot and not car.on_road:
 		flags.append(["Gelände", false])
 	if g.audio.muted:
 		flags.append(["Ton aus", false])
@@ -1393,6 +1492,152 @@ func update_hud(delta: float) -> void:
 			chips_box.add_child(_chip_label(f[0], f[1]))
 	var danger := maxf(0.0, maxf((35.0 - sv.health) / 35.0, (12.0 - sv.energy) / 24.0))
 	(vignette.material as ShaderMaterial).set_shader_parameter("amount", minf(0.85, danger))
+
+
+# ---------------------------------------------------------------------------
+# Mitspieler: Name, Richtung, Entfernung und ob sie vor oder hinter einem sind
+# ---------------------------------------------------------------------------
+var friends_box: VBoxContainer
+var friend_rows := {} # Kennung -> {box, name, info, dist, arrow}
+
+
+func _build_friends() -> void:
+	friends_box = VBoxContainer.new()
+	friends_box.position = Vector2(20, 176)
+	friends_box.add_theme_constant_override("separation", 6)
+	friends_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(friends_box)
+
+
+func _friend_row(col: Color) -> Dictionary:
+	var p := PanelContainer.new()
+	var st := _card_style(false)
+	st.border_width_left = 4
+	st.border_color = col
+	st.content_margin_left = 12
+	st.content_margin_right = 12
+	st.content_margin_top = 5
+	st.content_margin_bottom = 5
+	p.add_theme_stylebox_override("panel", st)
+	p.custom_minimum_size = Vector2(300, 0)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	p.add_child(h)
+	var a := Control.new()
+	a.custom_minimum_size = Vector2(30, 34)
+	a.set_meta("ang", 0.0)
+	a.draw.connect(func():
+		var c := a.size / 2.0
+		a.draw_circle(c, 15.0, Color(1, 1, 1, 0.08))
+		var pts := PackedVector2Array()
+		for q in [Vector2(0, -11), Vector2(8, 8), Vector2(0, 4), Vector2(-8, 8)]:
+			pts.append(c + q.rotated(a.get_meta("ang")))
+		a.draw_colored_polygon(pts, col))
+	h.add_child(a)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(v)
+	var n := _label("", 16, Color(1, 0.96, 0.9))
+	n.add_theme_font_override("font", _font(700))
+	n.clip_text = true
+	n.custom_minimum_size = Vector2(130, 0)
+	v.add_child(n)
+	var i := _label("", 13, Color(1, 1, 1, 0.6))
+	v.add_child(i)
+	var d := _label("", 21, col)
+	d.add_theme_font_override("font", _font(700))
+	d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(d)
+	friends_box.add_child(p)
+	return {"box": p, "name": n, "info": i, "dist": d, "arrow": a}
+
+
+func _update_friends() -> void:
+	for id in friend_rows.keys():
+		if not g.net.active or not g.net.remotes.has(id):
+			friend_rows[id].box.queue_free()
+			friend_rows.erase(id)
+	if not g.net.active:
+		return
+	var me: Vector3 = g.player.global_position if g.mode == "foot" else g.car.global_position
+	for id in g.net.remotes:
+		var r: RemotePlayer = g.net.remotes[id]
+		if not friend_rows.has(id):
+			friend_rows[id] = _friend_row(r.color)
+		var e: Dictionary = friend_rows[id]
+		e.box.visible = r.have_data
+		if not r.have_data:
+			continue
+		var to := r.global_position - me
+		var d := to.length()
+		var same: bool = g.mode == "car" and r.vid != "" and r.vid == g.car.vid
+		e.name.text = r.pname
+		e.dist.text = "" if same else RemotePlayer.dist_text(d)
+		var what := "bei dir im Fahrzeug"
+		if not same:
+			var veh: Car = g.vehicles.get(r.vid) if r.vid != "" else null
+			what = "bewusstlos" if r.dead else ("zu Fuß" if r.vid == "" else (veh.display_name() if veh else "im Fahrzeug"))
+			if absf(to.z) > 40.0: # die Straße führt nach -z
+				what += " · vor dir" if to.z < 0.0 else " · hinter dir"
+			elif d < 40.0:
+				what += " · ganz nah"
+		e.info.text = what
+		# Pfeil: Richtung aus Sicht der Kamera
+		var cb: Basis = g.cam.global_basis
+		e.arrow.visible = not same
+		e.arrow.set_meta("ang", atan2(to.dot(cb.x), to.dot(-Vector3(cb.z.x, 0, cb.z.z).normalized())))
+		e.arrow.queue_redraw()
+
+
+# ---------------------------------------------------------------------------
+# Warnung oben in der Mitte: falsche Richtung
+# ---------------------------------------------------------------------------
+var wrong_box: Control
+
+
+func _build_wrong_way() -> void:
+	var c := CenterContainer.new()
+	c.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	c.offset_top = 84
+	c.offset_bottom = 150
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(c)
+	var p := PanelContainer.new()
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(0.72, 0.13, 0.09, 0.9)
+	s.set_corner_radius_all(12)
+	s.set_border_width_all(2)
+	s.border_color = Color(1, 0.9, 0.8, 0.85)
+	s.content_margin_left = 20
+	s.content_margin_right = 24
+	s.content_margin_top = 8
+	s.content_margin_bottom = 8
+	p.add_theme_stylebox_override("panel", s)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.add_child(p)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 16)
+	p.add_child(h)
+	var a := Control.new() # Pfeil zum Umkehren
+	a.custom_minimum_size = Vector2(40, 44)
+	a.draw.connect(func():
+		var w := Color(1, 0.96, 0.9)
+		a.draw_arc(Vector2(20, 18), 11.0, PI, TAU, 20, w, 5.0, true)
+		a.draw_line(Vector2(31, 17), Vector2(31, 38), w, 5.0, true)
+		a.draw_line(Vector2(9, 17), Vector2(9, 28), w, 5.0, true)
+		a.draw_colored_polygon(PackedVector2Array([Vector2(0, 26), Vector2(18, 26), Vector2(9, 39)]), w))
+	h.add_child(a)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", -2)
+	h.add_child(v)
+	var t := _label("FALSCHE RICHTUNG", 24, Color.WHITE)
+	t.add_theme_font_override("font", _font(700, 1))
+	v.add_child(t)
+	v.add_child(_label("Hier geht es zurück zum Anfang", 15, Color(1, 1, 1, 0.8)))
+	wrong_box = p
+	p.visible = false
 
 
 func set_prompt(text: String) -> void:
@@ -1415,6 +1660,7 @@ func open_inventory(o = null) -> void:
 
 func open_shop(v: bool) -> void:
 	vending = v
+	shop_tab = 0
 	_show("shop")
 
 
@@ -1427,6 +1673,10 @@ func open_dealer(d: Dictionary) -> void:
 	dealer_data = d
 	dealer_msg = ""
 	_show("dealer")
+
+
+func open_fuel() -> void:
+	_show("fuel")
 
 
 func open_pump(p: Dictionary) -> void:
@@ -1482,6 +1732,10 @@ func _item_icon(type: String) -> Texture2D:
 		vp.size = Vector2i(256, 160)
 	else:
 		m = Items.build_model(type, 3)
+		if Guns.is_gun(type): # im Bild aufrecht von der Seite
+			m = Models.fitted(Guns.DATA[type].model, {"size": 0.5, "rotY": PI / 2})
+			m.rotation.y = 0.55
+			vp.size = Vector2i(192, 192)
 	vp.add_child(m)
 	var sz: Vector3 = m.get_meta("size", Vector3(0.34, 0.22, 0.3))
 	var center := Vector3(0, sz.y * 0.5, 0)
@@ -1514,7 +1768,7 @@ func _icon_tile(type: String, px: float) -> Control:
 	var p := PanelContainer.new()
 	var s := StyleBoxFlat.new()
 	var c := Color(Items.ICON_COLOR.get(type, "#888888"))
-	s.bg_color = Color(c.r, c.g, c.b, 0.22)
+	s.bg_color = Color(c.r, c.g, c.b, 0.22) if not Guns.is_gun(type) and not Items.ITEMS.get(type, {}).has("part") else Color("#8d9aa3")
 	s.set_corner_radius_all(8)
 	s.set_border_width_all(1)
 	s.border_color = Color(c.r, c.g, c.b, 0.5)
@@ -1670,16 +1924,16 @@ func _drop(it: Dictionary) -> void:
 
 
 func _take(inv: Inventory, it: Dictionary) -> void:
-	if not g.backpack.full:
+	if g.can_carry(it):
 		inv.remove(it)
 		g.take_item(it)
 
 
 func _take_all(inv: Inventory) -> void:
-	while inv.items.size() > 0 and not g.backpack.full:
-		var it2 = inv.items[0]
-		inv.remove(it2)
-		g.take_item(it2)
+	for it2 in inv.items.duplicate():
+		if g.can_carry(it2):
+			inv.remove(it2)
+			g.take_item(it2)
 
 
 func _fill_jerry(it: Dictionary) -> void:
@@ -1739,6 +1993,8 @@ func render() -> void:
 			var use: String = g.use_label(it)
 			if use != "":
 				bs.append(_small(use, func(): g.use_item(it)))
+			if it.type == "jerry" and g.near_car() and g.car.fuel > 0.1 and it.get("fill", 0.0) < Items.ITEMS.jerry.cap - 0.1:
+				bs.append(_small("Abzapfen", func(): g.siphon(it)))
 			if other != null:
 				bs.append(_small("→", _put.bind(it), not other.inv.full))
 			if g.mode == "foot":
@@ -1754,12 +2010,24 @@ func render() -> void:
 			if inv.items.is_empty():
 				right.add_child(_empty_note("Hier ist nichts drin"))
 			for it in inv.items:
-				right.add_child(_row(it, [_small("← Nehmen", _take.bind(inv, it), not bag.full)]))
+				right.add_child(_row(it, [_small("← Nehmen", _take.bind(inv, it), g.can_carry(it))]))
 			if inv.items.size() > 1:
 				right.add_child(_small("Alles nehmen", _take_all.bind(inv), not bag.full))
 	elif kind == "shop":
-		var list: Array = VENDING if vending else SHOP
+		var list: Array = VENDING if vending else [SHOP, SHOP_GUNS, SHOP_PARTS, []][shop_tab]
 		_window_head("Getränkeautomat" if vending else "Tankstellen-Laden", "Rucksack: %d / %d Plätze belegt" % [bag.items.size(), bag.capacity])
+		if not vending:
+			var tabs := HBoxContainer.new()
+			tabs.add_theme_constant_override("separation", 8)
+			for i in SHOP_TABS.size():
+				var tb := _small(SHOP_TABS[i], func(): shop_tab = i)
+				tb.custom_minimum_size = Vector2(130, 36)
+				if i != shop_tab:
+					tb.add_theme_stylebox_override("normal", _sb(Color(1, 1, 1, 0.10), 6, 12))
+				tabs.add_child(tb)
+			panel_body.add_child(tabs)
+			if shop_tab == 3:
+				_render_sell()
 		var grid := GridContainer.new()
 		grid.columns = 3
 		grid.add_theme_constant_override("h_separation", 10)
@@ -1788,11 +2056,11 @@ func render() -> void:
 			var sp := Control.new()
 			sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			br.add_child(sp)
-			br.add_child(_small("Kaufen", func(): _buy(type), g.money >= item_price(type) and not bag.full))
+			br.add_child(_small("Kaufen", func(): _buy(type), g.money >= item_price(type) and (g.can_carry({"type": type}))))
 			tv.add_child(br)
 			cv.add_child(tv)
 			grid.add_child(card)
-		if not vending:
+		if not vending and shop_tab in [0, 2]:
 			var scrap := 0
 			for it in bag.items:
 				if it.type == "scrap":
@@ -1805,6 +2073,8 @@ func render() -> void:
 			panel_body.add_child(extra)
 	elif kind == "upgrades":
 		_render_upgrades()
+	elif kind == "fuel":
+		_render_fuel()
 	elif kind == "dealer":
 		_render_dealer()
 	elif kind == "pump":
@@ -1813,24 +2083,7 @@ func render() -> void:
 		var need := maxf(0.0, car.tank - car.fuel)
 		var affordable := minf(need, g.money / FUEL_PRICE)
 		_window_head("Zapfsäule", "Benzin: $%.2f pro Liter" % FUEL_PRICE)
-		var tc := _card(16)
-		var tv := VBoxContainer.new()
-		tv.add_theme_constant_override("separation", 8)
-		tc.add_child(tv)
-		var th := HBoxContainer.new()
-		var tl := _label("Tank: %s" % car.display_name(), 18, Color(1, 0.96, 0.9))
-		tl.add_theme_font_override("font", _font(600))
-		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		th.add_child(tl)
-		var tlv := _label("%.1f / %d L" % [car.fuel, car.tank], 22, ROAD_YELLOW)
-		tlv.add_theme_font_override("font", _font(700))
-		th.add_child(tlv)
-		tv.add_child(th)
-		var tp := _pill(300, Color("#e05a52") if car.fuel < 4.0 else Color("#e7a83e"), 16)
-		tp[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tv.add_child(tp[0])
-		tp[0].resized.connect(func(): _set_pill(tp[1], tp[0].size.x, car.fuel / car.tank, Color("#e05a52") if car.fuel < 4.0 else Color("#e7a83e")))
-		panel_body.add_child(tc)
+		_tank_card(car)
 		if not near:
 			var w := _label("Das Auto steht zu weit weg. Fahr näher an die Zapfsäule.", 17, Color("#ffab9c"))
 			panel_body.add_child(w)
@@ -1850,6 +2103,71 @@ func render() -> void:
 			for it in jerries:
 				var nn := minf(Items.ITEMS.jerry.cap - it.fill, g.money / FUEL_PRICE)
 				panel_body.add_child(_row(it, [_small("Füllen  ·  %.1f L für $%d" % [nn, ceili(nn * FUEL_PRICE)], _fill_jerry.bind(it), nn > 0.1)]))
+
+
+func _tank_card(car: Car) -> void:
+	var tc := _card(16)
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 8)
+	tc.add_child(tv)
+	var th := HBoxContainer.new()
+	var tl := _label("Tank: %s" % car.display_name(), 18, Color(1, 0.96, 0.9))
+	tl.add_theme_font_override("font", _font(600))
+	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	th.add_child(tl)
+	var tlv := _label("%.1f / %d L" % [car.fuel, car.tank], 22, ROAD_YELLOW)
+	tlv.add_theme_font_override("font", _font(700))
+	th.add_child(tlv)
+	tv.add_child(th)
+	var tp := _pill(300, Color("#e05a52") if car.fuel < 4.0 else Color("#e7a83e"), 16)
+	tp[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_child(tp[0])
+	tp[0].resized.connect(func(): _set_pill(tp[1], tp[0].size.x, car.fuel / car.tank, Color("#e05a52") if car.fuel < 4.0 else Color("#e7a83e")))
+	panel_body.add_child(tc)
+
+
+# Am Tankdeckel: Sprit in beide Richtungen umfüllen, Kanister aus Rucksack und Kofferraum
+func _render_fuel() -> void:
+	var car: Car = g.car
+	_window_head("Sprit umfüllen", "Zwischen Tank und Kanistern, in beide Richtungen")
+	_tank_card(car)
+	var any := false
+	var places := [["Kanister im Rucksack", g.backpack, false]]
+	if not g._trunk_busy():
+		places.append(["Kanister im Kofferraum", car.trunk, true])
+	for pl in places:
+		var list: Array = pl[1].items.filter(func(it): return it.type == "jerry")
+		if list.is_empty():
+			continue
+		any = true
+		panel_body.add_child(_section(pl[0]))
+		for it in list:
+			var fill: float = it.get("fill", 0.0)
+			var into := minf(fill, car.tank - car.fuel)
+			var out := minf(Items.ITEMS.jerry.cap - fill, car.fuel)
+			panel_body.add_child(_row(it, [
+				_small("In den Tank  ·  %.1f L" % maxf(0.0, into), func(): g.pour_jerry(it, pl[2]), into > 0.05),
+				_small("Aus dem Tank  ·  %.1f L" % maxf(0.0, out), func(): g.siphon(it, pl[2]), out > 0.05)]))
+	if not any:
+		panel_body.add_child(_empty_note("Du brauchst einen Benzinkanister im Rucksack oder Kofferraum"))
+
+
+# Laden: Altmetall, Waffen und Autoteile zu Geld machen
+func _render_sell() -> void:
+	var any := false
+	for it in g.backpack.items:
+		var p := Items.sell_price(it)
+		if p > 0:
+			any = true
+			panel_body.add_child(_row(it, [_small("Verkaufen", _sell_one.bind(it))], "$%d" % p))
+	if not any:
+		panel_body.add_child(_empty_note("Nichts zu verkaufen. Gekauft werden Altmetall, Waffen und Autoteile."))
+
+
+func _sell_one(it: Dictionary) -> void:
+	if g.backpack.remove(it):
+		g.money += Items.sell_price(it)
+		g.audio.play("cash")
 
 
 func item_price(type: String) -> int:
@@ -1964,7 +2282,10 @@ func _render_dealer() -> void:
 	panel_body.add_child(mine)
 	if dealer_msg != "":
 		panel_body.add_child(_label(dealer_msg, 16, Color("#ffab9c")))
-	for t in Sites.DEALER_ROW:
+	var stock: Array = dealer_data.stock.duplicate()
+	if stock.size() > Sites.DEALER_SLOTS: # das seltene Fahrzeug zuerst
+		stock.push_front(stock.pop_back())
+	for t in stock:
 		var spec: Dictionary = Car.TYPES[t]
 		var price: int = g.dealer_price(t, dealer_data)
 		var card := _card(10)
@@ -1994,6 +2315,8 @@ func _render_dealer() -> void:
 		var nl := _label(spec.name, 19, Color(1, 0.96, 0.9))
 		nl.add_theme_font_override("font", _font(700))
 		nh.add_child(nl)
+		if spec.has("rare"):
+			nh.add_child(_stat_tag("Selten"))
 		if car.type == t:
 			var same := _label("wie dein Fahrzeug", 13, Color(1, 1, 1, 0.4))
 			same.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2073,6 +2396,10 @@ func _buy(type: String) -> void:
 		it.fill = 1.0
 	if type == "jerry":
 		it.fill = 0.0
+	if d.has("pack"):
+		it["amount"] = d.pack
+	if it.has("mag"):
+		it["mag"] = Guns.DATA[type].mag
 	if g.give_item(it, true):
 		g.money -= item_price(type)
 		g.audio.play("cash")

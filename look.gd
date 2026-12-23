@@ -84,6 +84,25 @@ static func anim_of(n: Node) -> AnimationPlayer:
 	return l[0] if l.size() > 0 else null
 
 
+# Laufen, Stehen usw. noch einmal mit nach vorn gestreckten Armen (Waffe in der Hand, Zombies): "walk_g" …
+static func armed_anims(ap: AnimationPlayer) -> void:
+	if ap == null or ap.has_animation("walk_g") or not ap.has_animation("holding-both"):
+		return
+	var lib := ap.get_animation_library("")
+	var arms := ap.get_animation("holding-both")
+	for an in ["idle", "walk", "sprint", "jump", "fall"]:
+		if not ap.has_animation(an):
+			continue
+		var a: Animation = ap.get_animation(an).duplicate(true)
+		for i in range(a.get_track_count() - 1, -1, -1):
+			if String(a.track_get_path(i)).contains("arm-"):
+				a.remove_track(i)
+		for i in arms.get_track_count():
+			if String(arms.track_get_path(i)).contains("arm-"):
+				arms.copy_track(i, a)
+		lib.add_animation(an + "_g", a)
+
+
 static var _mat: StandardMaterial3D
 static var _img: Image
 
@@ -105,7 +124,8 @@ static func _recolor(m: Mesh, d: Dictionary, head: bool) -> ArrayMesh:
 	var vs: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
 	var cols := PackedColorArray()
 	cols.resize(uv.size())
-	var skin: Color = SKIN[d.skin]
+	var skin: Color = d.get("skinc", SKIN[d.skin]) # Zombies haben eine eigene Hautfarbe
+	var dirt: float = d.get("dirt", 0.0)
 	var hair: Color = HAIR[d.hairc]
 	for i in uv.size():
 		var u := uv[i]
@@ -140,6 +160,8 @@ static func _recolor(m: Mesh, d: Dictionary, head: bool) -> ArrayMesh:
 		if ref > 0.0:
 			var f := clampf(px.v / ref, 0.8, 1.18)
 			c = Color(minf(1.0, c.r * f), minf(1.0, c.g * f), minf(1.0, c.b * f))
+		if dirt > 0.0:
+			c = c.lerp(Color("#3a3324"), dirt * (0.6 + 0.8 * fmod(absf(sin(vs[i].x * 91.0 + vs[i].y * 47.0) * 43.7), 1.0)))
 		cols[i] = c
 	a[Mesh.ARRAY_COLOR] = cols
 	var out := ArrayMesh.new()
@@ -157,6 +179,7 @@ static func _dress(sk: Skeleton3D, d: Dictionary) -> void:
 	var add := func(bone: String, mesh: PrimitiveMesh, pos: Vector3, c: Color, rot := Vector3.ZERO) -> void:
 		if not on.has(bone):
 			var at := BoneAttachment3D.new()
+			at.name = "An_" + bone # fester Name, sonst geht das Teil beim Kopieren der Figur verloren
 			at.bone_name = bone
 			sk.add_child(at)
 			on[bone] = at
@@ -167,6 +190,7 @@ static func _dress(sk: Skeleton3D, d: Dictionary) -> void:
 		mat.roughness = 0.85
 		mi.material_override = mat
 		mi.transform = sk.get_bone_global_rest(sk.find_bone(bone)).affine_inverse() * Transform3D(Basis.from_euler(rot), pos)
+		mi.name = "Teil%d" % on[bone].get_child_count()
 		on[bone].add_child(mi)
 	var hc: Color = HAIR[d.hairc]
 	var ha: Color = CLOTH[d.hatc]
@@ -190,7 +214,18 @@ static func _dress(sk: Skeleton3D, d: Dictionary) -> void:
 		add.call("head", _box(0.3, 0.06, 0.06), Vector3(0, 0.372, 0.14), bc)
 		for s in [-1, 1]:
 			add.call("head", _box(0.06, 0.1, 0.1), Vector3(s * 0.155, 0.41, 0.115), bc)
-	if d.glasses == 0:
+	if d.has("eye"): # Zombie: leuchtende Augen in dunklen Höhlen, offener Mund, Stirnfalte
+		for s in [-1, 1]:
+			add.call("head", _box(0.105, 0.085, 0.02), Vector3(s * 0.085, 0.487, 0.176), Color("#14100e"))
+			add.call("head", _box(0.05, 0.04, 0.02), Vector3(s * 0.08, 0.48, 0.184), d.eye)
+			(on["head"].get_child(-1).material_override as StandardMaterial3D).emission_enabled = true
+			on["head"].get_child(-1).material_override.emission = d.eye
+			on["head"].get_child(-1).material_override.emission_energy_multiplier = 1.6
+			add.call("head", _box(0.12, 0.028, 0.03), Vector3(s * 0.08, 0.543, 0.178), Color("#2a2a1c"), Vector3(0, 0, s * 0.35))
+		add.call("head", _box(0.15, 0.06, 0.02), Vector3(0, 0.402, 0.17), Color("#1c0a08"))
+		for i in 4:
+			add.call("head", _box(0.018, 0.02, 0.02), Vector3(-0.052 + i * 0.035, 0.425 if i % 2 == 0 else 0.382, 0.174), Color("#cfc49a"))
+	elif d.glasses == 0:
 		for s in [-1, 1]:
 			add.call("head", _box(0.035, 0.05, 0.012), Vector3(s * 0.085, 0.487, 0.166), Color("#1c1a1c"))
 	match d.hat:

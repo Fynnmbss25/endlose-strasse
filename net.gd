@@ -4,7 +4,7 @@ extends Node
 # mit seinem PC (ENet, UDP). Der Gastgeber entscheidet bei allem, was es nur einmal gibt
 # (Beute, Fahrersitz, Kofferraum). Fahrzeuge berechnet immer der PC des Fahrers.
 
-const VERSION := 4 # bei Änderungen am Netzwerk-Ablauf erhöhen
+const VERSION := 6 # bei Änderungen am Netzwerk-Ablauf erhöhen
 const PORT := 27515
 const FIND_PORT := 27516
 const MAX_PLAYERS := 4
@@ -845,7 +845,7 @@ func _snapshot(puid: String) -> Dictionary:
 		var s := Survival.new()
 		s.reset()
 		rec = {"money": 10 if g.hardcore else g.START_MONEY, "survival": s.to_dict(),
-			"backpack": [{"type": "water", "fill": 1.0}, {"type": "choco"}]}
+			"backpack": [{"type": "water", "fill": 1.0}, {"type": "choco"}, {"type": "bat"}]}
 	d.merge(rec.duplicate(true), true)
 	return d
 
@@ -869,7 +869,7 @@ func ev(kind: String, a: Array) -> void:
 	var from := multiplayer.get_remote_sender_id()
 	if not active or (is_host and not names.has(from)) or (not is_host and from != 1):
 		return
-	if is_host and kind in ["veh", "vehgone", "cont", "drop", "crash", "broke", "ram", "shove"]:
+	if is_host and kind in ["veh", "vehgone", "cont", "drop", "crash", "broke", "ram", "shove", "shot", "boom", "zhit", "zdead", "zbite"]:
 		_send(kind, a, from)
 	match kind:
 		"veh":
@@ -886,6 +886,17 @@ func ev(kind: String, a: Array) -> void:
 		"crash":
 			if g.mode == "car" and g.riding and g.car.vid == a[0]:
 				g.car.crash = a[1]
+		"shot":
+			g.guns.remote_shot(str(a[1]), a[2], a[3])
+		"boom":
+			g.guns.boom(a[0])
+		"zhit":
+			g.zombies.net_hit(str(a[0]), a[1], a[2])
+		"zdead":
+			g.zombies.net_dead(str(a[0]), a[1])
+		"zbite":
+			if a[0] == me():
+				g.zombies.bitten(a[1])
 		"shove":
 			g.rams.pushed(str(a[0]), a[1], a[2], a[3], a[4])
 		"ram":
@@ -1190,7 +1201,7 @@ func _my_move() -> Array:
 	var in_car: bool = g.mode == "car"
 	var p: Player = g.player
 	var a := [p.global_position, p.velocity if not in_car else Vector3.ZERO, p.model.rotation.y, p.speed, p.is_on_floor(),
-		g.car.vid if in_car else "", g.state == "dead", in_car and bool(g._input_now.get("horn", false)) and g.state == "play", []]
+		g.car.vid if in_car else "", g.state == "dead", in_car and bool(g._input_now.get("horn", false)) and g.state == "play", [], g.guns.held()]
 	if in_car and not g.riding:
 		var c: Car = g.car
 		a[8] = [c.global_position, c.global_basis.get_rotation_quaternion(), c.linear_velocity, c.angular_velocity,
@@ -1201,7 +1212,7 @@ func _my_move() -> Array:
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func mv(id: int, a: Array) -> void:
 	var from := multiplayer.get_remote_sender_id()
-	if not active or a.size() != 9:
+	if not active or a.size() != 10:
 		return
 	if is_host:
 		if not names.has(from):
@@ -1223,6 +1234,7 @@ func mv(id: int, a: Array) -> void:
 	r.vid = a[5]
 	r.dead = a[6]
 	r.horn = a[7]
+	r.gun = str(a[9])
 	r.have_data = true
 	var c: Array = a[8]
 	if c.size() != 13 or driver_of(r.vid) != id:
@@ -1237,6 +1249,29 @@ func mv(id: int, a: Array) -> void:
 		var f := q * Vector3(0, 0, 1)
 		d.merge({"x": c[0].x, "y": c[0].y, "z": c[0].z, "yaw": atan2(f.x, f.z), "lights": c[4], "fuel": c[8],
 			"engine": c[9], "leak": c[10], "overheat": c[11], "tires": Array(c[12])}, true)
+
+
+# Bewegte Zombies, die dieser PC berechnet (10-mal pro Sekunde)
+func send_zombies(a: Array) -> void:
+	if is_host:
+		for p in names:
+			if p != 1:
+				zs.rpc_id(p, a)
+	else:
+		zs.rpc_id(1, a)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 2)
+func zs(a: Array) -> void:
+	var from := multiplayer.get_remote_sender_id()
+	if not active or (is_host and not names.has(from)) or (not is_host and from != 1):
+		return
+	if is_host:
+		for p in names:
+			if p != 1 and p != from:
+				zs.rpc_id(p, a)
+	if not g.loading:
+		g.zombies.net_states(a)
 
 
 # Hupt ein Mitspieler in Hörweite?
@@ -1315,7 +1350,8 @@ func _process(delta: float) -> void:
 	_seat_wait -= delta
 	if _open_time <= 0.0:
 		_open_t = null
-	var eye: Vector3 = g.cam.global_position
+	# Entfernung ab der eigenen Figur, nicht ab der Kamera (wie in der Mitspieler-Liste)
+	var eye: Vector3 = g.player.global_position if g.mode == "foot" else g.car.global_position
 	for id in remotes:
 		var r: RemotePlayer = remotes[id]
 		var c: Car = g.vehicles.get(r.vid) if r.vid != "" else null

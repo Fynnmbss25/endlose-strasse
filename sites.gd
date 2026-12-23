@@ -1215,7 +1215,27 @@ static func _busstop(k: Kit, r: RandomNumberGenerator) -> void:
 # ---------------------------------------------------------------------------
 # Autohändler: Ausstellungsfläche mit je einem Fahrzeug jeder Art, Büro mit Verkäufer
 # ---------------------------------------------------------------------------
-const DEALER_ROW := ["coupe", "sedan", "suv", "pickup", "van"]
+const DEALER_SLOTS := 5
+
+
+# Angebot: fünf verschiedene Autos, dazu mit Glück ein seltenes Fahrzeug (Flugzeug 1 %, Bus 10 %, Lamborghini 2 %)
+static func dealer_stock(d: Dictionary) -> Array:
+	var r := Shape.rng(d.i, 13, 57)
+	var x := r.randf()
+	var special := ""
+	if x < 0.01:
+		special = "flugzeug"
+	elif x < 0.11:
+		special = "bus"
+	elif x < 0.13:
+		special = "lambo"
+	var row := []
+	while row.size() < DEALER_SLOTS:
+		var t: String = Car.COMMON[r.randi() % Car.COMMON.size()]
+		if not row.has(t):
+			row.append(t)
+	row.sort_custom(func(a, b): return Car.TYPES[a].price < Car.TYPES[b].price)
+	return row + ([special] if special != "" else [])
 
 
 static func _dealer(k: Kit, r: RandomNumberGenerator) -> void:
@@ -1223,30 +1243,33 @@ static func _dealer(k: Kit, r: RandomNumberGenerator) -> void:
 	# Preise je Händler etwas anders
 	var mult := snappedf(0.9 + r.randf() * 0.25, 0.05)
 	var lot := Shape.site_to_world(d, 1.0, 10.5)
-	var deal := {"kind": "dealer", "mult": mult, "lot_x": lot.x, "lot_z": lot.y, "lot_y": d.h0, "lot_yaw": d.yaw - PI / 2.0}
+	var deal := {"kind": "dealer", "mult": mult, "lot_x": lot.x, "lot_z": lot.y, "lot_y": d.h0, "lot_yaw": d.yaw - PI / 2.0, "stock": dealer_stock(d)}
 	k.box(30, 0.08, 36, "asphalt", 0, -0.05, 0)
 	# Parkmarkierungen zwischen den Ausstellungsplätzen
 	for z in [-17.5, -10.5, -3.5, 3.5, 10.5, 17.5]:
 		k.box(5.5, 0.01, 0.12, "white", -7, 0.03, z)
 	# Ausstellungsreihe zur Straße hin
-	for i in DEALER_ROW.size():
-		var t: String = DEALER_ROW[i]
+	for i in deal.stock.size():
+		var t: String = deal.stock[i]
 		var spec: Dictionary = Car.TYPES[t]
-		var z := -14.0 + i * 7.0
-		var ry := -PI / 2.0 + 0.5
-		var o := k.model(spec.model, {"length": spec.len}, -7, -0.04, z, ry, false)
+		var rare: bool = i >= DEALER_SLOTS # steht einzeln hinten auf dem Hof
+		var x := 10.6 if rare else -7.0
+		var z: float = 7.5 if rare else -14.0 + i * 7.0
+		var ry := PI if rare else -PI / 2.0 + 0.5
+		var o := k.model(spec.model, {"length": Models.aabb(spec.model).size.z}, x, -0.04, z, ry, false)
 		if o:
 			Car.paint_model(o, t, -1)
 			var s: Vector3 = o.get_meta("size")
-			k.collider(-7, z, s.x / 2, s.z / 2, ry, 1.5)
-		var price := roundi(spec.price * mult / 10.0) * 10
+			k.collider(x, z, float(spec.w) if spec.has("fly") else s.x / 2, s.z / 2, ry, 1.5)
+		var price := Car.list_price(t, mult)
 		var info := deal.duplicate()
 		info["label"] = "Ansehen: %s · $%d" % [spec.name, price]
-		k.interact(-7, 1.0, z, info)
+		var sx := x - 4.4 if not rare else x - float(spec.w) - 1.4
+		k.interact(-7 if not rare else x - float(spec.w) - 0.3, 1.0, z, info)
 		# Preisschild davor
-		k.box(0.08, 1.0, 0.08, "darkMetal", -11.4, 0, z)
-		k.box(0.06, 0.9, 1.9, "darkMetal", -11.4, 0.95, z)
-		k.sign_text([spec.name.to_upper(), "$%d" % price], 1.8, 0.8, -11.45, 1.4, z, -PI / 2, {"bg": "#f4efe2", "fg": "#b8452f"})
+		k.box(0.08, 1.0, 0.08, "darkMetal", sx, 0, z)
+		k.box(0.06, 0.9, 1.9, "darkMetal", sx, 0.95, z)
+		k.sign_text([spec.name.to_upper(), "$%d" % price], 1.8, 0.8, sx - 0.05, 1.4, z, -PI / 2, {"bg": "#f4efe2", "fg": "#b8452f"})
 	# Abholplatz für gekaufte Fahrzeuge
 	for e in [[1.0, 8.2, 6.0, 0.12], [1.0, 12.8, 6.0, 0.12], [4.0, 10.5, 0.12, 4.7]]:
 		k.box(e[2], 0.01, e[3], "brandYellow", e[0], 0.03, e[1])

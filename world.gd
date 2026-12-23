@@ -13,6 +13,7 @@ const SITE_UNLOAD := 470.0
 signal site_built(site: Dictionary)
 signal site_removed(site: Dictionary)
 
+var rush := 1.0 # schnelle Fahrzeuge: mehr Zeit je Bild fürs Nachladen
 var keep_pos := Vector3.ZERO # hier bleibt der Boden immer geladen (Auto)
 
 
@@ -113,7 +114,7 @@ func update(px: float, pz: float, budget: int) -> int:
 	# damit das Bild beim Fahren nicht stockt (beim Laden mit viel mehr Zeit).
 	if job != null and (absi(job.k.x - c.x) > VIEW or absi(job.k.y - c.y) > VIEW):
 		job = null
-	var deadline := Time.get_ticks_usec() + (3000 if budget <= 1 else 40000)
+	var deadline := Time.get_ticks_usec() + (int(3000 * rush) if budget <= 1 else 40000)
 	var used := 0
 	for m in missing:
 		if used >= budget:

@@ -20,6 +20,9 @@ var model: Node3D
 var anim: AnimationPlayer
 var label: Label3D
 var _cur := ""
+var gun := "" # Waffe in der Hand
+var _gun_shown := ""
+var _gun: Node3D
 var look := Look.DEFAULT
 
 
@@ -42,6 +45,15 @@ func _ready() -> void:
 	visible = false
 
 
+# Entfernung zum Ablesen: nah genau, weit weg gerundet
+static func dist_text(d: float) -> String:
+	if d < 100.0:
+		return "%d m" % roundi(d)
+	if d < 1000.0:
+		return "%d m" % (roundi(d / 10.0) * 10)
+	return ("%.1f km" % (d / 1000.0)).replace(".", ",")
+
+
 func set_look(d: Dictionary) -> void:
 	look = d
 	if model == null:
@@ -51,6 +63,8 @@ func set_look(d: Dictionary) -> void:
 	var inner := Look.figure(d)
 	model.add_child(inner)
 	anim = Look.anim_of(inner)
+	Look.armed_anims(anim)
+	_gun_shown = ""
 	_cur = ""
 
 
@@ -73,12 +87,21 @@ func show_state(delta: float, car: Car, my_car: bool, eye: Vector3) -> void:
 	label.position.y = 2.1 if car == null else car.top_y + 0.6
 	var d := eye.distance_to(global_position)
 	var txt := pname + (" (bewusstlos)" if dead else "")
-	if d >= 1000.0:
-		txt += "\n%.1f km" % (d / 1000.0)
-	elif d > 30.0:
-		txt += "\n%d m" % (roundi(d / 10.0) * 10)
+	if d > 25.0:
+		txt += "\n" + dist_text(d)
+	# weit weg etwas kleiner und durchsichtiger, damit das Schild nicht stört
+	label.modulate.a = clampf(1.15 - d / 2500.0, 0.55, 1.0)
+	label.pixel_size = lerpf(0.0011, 0.0008, clampf((d - 60.0) / 500.0, 0.0, 1.0))
 	if label.text != txt:
 		label.text = txt
+	if gun != _gun_shown:
+		_gun_shown = gun
+		if is_instance_valid(_gun):
+			_gun.queue_free()
+		_gun = null
+		if Guns.is_gun(gun):
+			_gun = Guns.body_gun(gun)
+			model.add_child(_gun)
 	if anim == null or not model.visible:
 		return
 	var want := "idle"
@@ -88,6 +111,8 @@ func show_state(delta: float, car: Car, my_car: bool, eye: Vector3) -> void:
 		want = "sprint"
 	elif speed > 0.4:
 		want = "walk"
+	if gun != "" and anim.has_animation(want + "_g"):
+		want += "_g"
 	if want != _cur and anim.has_animation(want):
 		anim.play(want, 0.15)
 		_cur = want

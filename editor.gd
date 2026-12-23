@@ -28,7 +28,7 @@ func _init(u: GameUI) -> void:
 	cfg.load(Synth.SETTINGS_PATH)
 	look = Look.clean(cfg.get_value("figur", "aussehen", {}))
 	start_type = str(cfg.get_value("figur", "auto", "coupe"))
-	if not Car.TYPES.has(start_type):
+	if not start_type in Car.start_types():
 		start_type = "coupe"
 	paint = clampi(int(cfg.get_value("figur", "lack", -1)), -1, Car.PAINTS.size() - 1)
 
@@ -74,7 +74,7 @@ func build(theme_root: Control) -> void:
 	box_car.add_theme_constant_override("separation", 3)
 	box.add_child(box_car)
 	_row(box_car, "Auto für neue Fahrten", func(): return Car.TYPES[start_type].name, Callable(), func(d):
-		var k := Car.TYPES.keys()
+		var k := Car.start_types()
 		start_type = k[posmod(k.find(start_type) + d, k.size())])
 	_row(box_car, "Lack", func(): return "Original" if paint < 0 else Car.PAINT_NAMES[paint],
 		func(): return Color(0, 0, 0, 0) if paint < 0 else Car.PAINTS[paint], func(d):
@@ -203,7 +203,7 @@ func _random() -> void:
 	if tab == 0:
 		look = Look.random()
 	else:
-		start_type = Car.TYPES.keys().pick_random()
+		start_type = Car.start_types().pick_random()
 		paint = randi() % Car.PAINTS.size()
 		g.paint_my_car(paint)
 	_changed()
